@@ -166,7 +166,7 @@ git push                              # push в main → GitHub Actions соби
    ```
 
 6. В `drone.config.json`: `"temporary": false`; `model.credit {author, license, url}` — если модель чужая.
-7. **Характеристики** вместо «[УТОЧНИТЬ]» — массив `callouts` в `content/drone.config.json` (до 6):
+7. **Характеристики** вместо заглушки «данные скоро» — массив `callouts` в `content/drone.config.json` (до 6):
 
    ```json
    { "label": {"ru": "Крыло", "en": "Wing"},
@@ -176,7 +176,7 @@ git push                              # push в main → GitHub Actions соби
    ```
 
    `anchor` — имя узла или координаты `[x, y, z]`. `value` без `source` схема не пропустит.
-   Пока `value: null`, сайт пишет «[УТОЧНИТЬ]» / «[TBC]».
+   Пока `value: null`, сайт пишет заглушку «данные скоро» / «specs soon».
 8. Перерисовать статичные кадры дрона (сайт использует `vtol-hero.png` и `vtol-close.png`; ракурсы настроены
    под размах ≈ 1):
 
@@ -289,7 +289,7 @@ BASE_PATH=/cv/ SITE_URL=https://example.com npm run build           # явный
 
 ## 10. Что осталось уточнить
 
-Метка «[УТОЧНИТЬ]» / «[TBC]» в `content/` одна — `site.json → ui.calloutPending`. Сайт подставляет её во все
+Заглушка «данные скоро» / «specs soon» в `content/` одна — `site.json → ui.calloutPending`. Сайт подставляет её во все
 выноски дрона с `value: null`. Сейчас это все 6 выносок `content/drone.config.json → callouts`:
 
 | выноска (`label.ru`) | `anchor` | что вписать в `value` + `source` |
@@ -304,7 +304,7 @@ BASE_PATH=/cv/ SITE_URL=https://example.com npm run build           # явный
 Только реальные данные; `source` обязателен (ссылка `https://…` или текст). Названия выносок можно поменять под
 настоящий дрон.
 
-Прочие незаполненные поля (на сайте не показываются как «[УТОЧНИТЬ]», но ждут данных):
+Прочие незаполненные поля (на сайте не показываются как заглушка, но ждут данных):
 
 - `year: null` у всех 11 проектов — год не выводится;
 - нет ссылки `repo` («репозиторий скоро»): `bsync-firmware`, `esp32-imu-driver`, `flight-controller`,

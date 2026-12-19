@@ -621,8 +621,8 @@
       "en": "Specifications"
     },
     "calloutPending": {
-      "ru": "[УТОЧНИТЬ]",
-      "en": "[TBC]"
+      "ru": "данные скоро",
+      "en": "specs soon"
     },
     "calloutPendingSr": {
       "ru": "значение уточняется",
