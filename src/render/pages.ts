@@ -757,6 +757,9 @@ ${ids.map(sec).join('\n')}
 
 // ---------- контакты: каналы связи (R41) ----------
 
+/** Ф3: место переноса адреса — только после «@» и «/» (не в начале и не в конце строки), никогда посреди слова. */
+export const breakAfterSeparators = (value: string): string => esc(value).replace(/(?<=.)([@/])(?=.)/g, '$1<wbr>');
+
 function contactsSection(c: RenderContext, t: T): string {
   const { contacts, links } = c.content.site;
   const rows: Array<{ label: string; value: string; href: string; external: boolean }> = [];
@@ -768,7 +771,7 @@ function contactsSection(c: RenderContext, t: T): string {
   const items = rows.map((r, i) => `<li data-flow="item"><a${attrs({
     class: 'channel', href: r.href, target: r.external ? '_blank' : null, rel: r.external ? 'me noopener' : null,
     'data-host': r.external ? hostPath(r.href).split('/')[0] : null, style: `--i:${rows.length - 1 - i};--chars:${r.value.length}`,
-  })}><span class="hud-corners" aria-hidden="true"></span><span class="channel__label caption">${r.label}</span><span class="channel__line"><span class="channel__value">${esc(r.value)}</span>${r.external ? `${newTab(t)} ${arrow('ne')}` : tx(t, 'ui.mailtoHint', 'span', { class: 'visually-hidden' })}</span></a></li>`).join('');
+  })}><span class="hud-corners" aria-hidden="true"></span><span class="channel__label caption">${r.label}</span><span class="channel__line"><span class="channel__value">${breakAfterSeparators(r.value)}</span>${r.external ? `${newTab(t)} ${arrow('ne')}` : tx(t, 'ui.mailtoHint', 'span', { class: 'visually-hidden' })}</span></a></li>`).join('');
   const pdf = pdfLink(c, t, 'ui.resumePdf', 'channel-pdf');
   return `<section${attrs({ id: 'contacts', class: 'section section--center contacts-sec', 'aria-labelledby': 'contacts-title', 'data-section': 'contacts', 'data-text': SECTION_LAYOUT.contacts.text })}>
 ${plate('center', `${sectionTitle(t, 'contacts')}

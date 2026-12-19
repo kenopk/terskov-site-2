@@ -138,6 +138,12 @@ function boot() {
       // сцена без setPaused: её тики не вызываются (кадр замирает), витрина — на запасных кадрах
       else { root.classList.toggle('scene-frozen', p); if (p) showcase.useStills(); }
     },
+    // С-ФС33: сцена ушла в статику по низкому fps (scene:lowfps) → «Продолжить анимацию»: перезапуск сцены
+    // (setPaused погашенной сцены ничего не делает); сцена сама поймёт, что это повтор, и больше не выключится
+    onResume: () => {
+      if (paused) { paused = false; root.classList.remove('scene-frozen'); events.emit('motionpause', { paused: false }); }
+      remount?.();
+    },
   });
   if (paused) { root.classList.add('scene-frozen'); showcase.useStills(); }
 
