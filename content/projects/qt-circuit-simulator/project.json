@@ -1,0 +1,28 @@
+{
+  "title": {
+    "ru": "Электронный симулятор схем на Qt",
+    "en": "Electronic circuit simulator built with Qt"
+  },
+  "summary": {
+    "ru": "Программа на C++ и Qt для моделирования электронных схем.",
+    "en": "A C++ and Qt program for simulating electronic circuits."
+  },
+  "year": null,
+  "status": "in-progress",
+  "tags": [
+    "C++",
+    "Qt"
+  ],
+  "links": [
+    {
+      "label": {
+        "ru": "ECSimulator",
+        "en": "ECSimulator"
+      },
+      "url": "https://github.com/kenopk/ECSimulator",
+      "kind": "repo"
+    }
+  ],
+  "order": 30,
+  "featured": true
+}

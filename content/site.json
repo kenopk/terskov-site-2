@@ -1,0 +1,581 @@
+{
+  "name": {
+    "ru": "Александр Терсков",
+    "en": "Aleksandr Terskov"
+  },
+  "role": {
+    "ru": "Embedded-разработчик и проектировщик печатных плат",
+    "en": "Embedded developer and PCB designer"
+  },
+  "meta": {
+    "home": {
+      "title": {
+        "ru": "Александр Терсков · embedded и проектирование плат",
+        "en": "Aleksandr Terskov · embedded developer and PCB designer"
+      },
+      "description": {
+        "ru": "Дроны и микроконтроллеры: схема, трассировка платы, прошивка. Около 70 % компонентов на моих платах — российские. Проекты, навыки, контакты.",
+        "en": "Drones and microcontrollers: schematics, PCB routing, firmware. About 70% of the components on my boards are made in Russia. Projects, skills, contact."
+      }
+    },
+    "projects": {
+      "title": {
+        "ru": "Все проекты · Александр Терсков",
+        "en": "All projects · Aleksandr Terskov"
+      },
+      "description": {
+        "ru": "Проекты Александра Терскова: код для ESP32 на ESP-IDF, платы в разработке, симулятор схем на Qt, материалы по пайке. Ссылки на репозитории.",
+        "en": "Projects by Aleksandr Terskov: ESP32 code with ESP-IDF, boards in progress, a Qt circuit simulator, soldering materials. Links to repositories."
+      }
+    },
+    "credits": {
+      "title": {
+        "ru": "Авторы и лицензии · Александр Терсков",
+        "en": "Credits and licenses · Aleksandr Terskov"
+      },
+      "description": {
+        "ru": "Источники и лицензии фотографии, модели дрона, шрифтов и библиотек этого сайта.",
+        "en": "Sources and licenses for this site's photo, drone model, fonts and libraries."
+      }
+    }
+  },
+  "contacts": {
+    "email": {
+      "value": "terskovsasha06@gmail.com",
+      "todo": "Подтверждено владельцем 2026-12-18."
+    },
+    "telegram": {
+      "value": "https://t.me/kenopk",
+      "todo": "Подтверждено владельцем 2026-12-18 (@kenopk)."
+    }
+  },
+  "links": {
+    "github": "https://github.com/kenopk",
+    "gitflic": "https://gitflic.ru/user/kenopk"
+  },
+  "background": {
+    "mode": "procedural",
+    "poster": "assets/images/sky/sky-1920.webp",
+    "note": {
+      "ru": "Небо над облаками — процедурная WebGL-сцена этого сайта (шейдер). Без WebGL показывается её статичный кадр, отрисованный при сборке. Фотографий и чужих изображений в фоне нет.",
+      "en": "The sky above the clouds is this site's own procedural WebGL scene (a shader). Without WebGL you see a static frame of it rendered at build time. The background uses no photos or third-party images."
+    }
+  },
+  "sections": [
+    {
+      "id": "hero",
+      "title": {
+        "ru": "О себе",
+        "en": "About"
+      },
+      "body": [
+        {
+          "ru": "Занимаюсь дронами и микроконтроллерами: рисую схему, развожу плату, пишу прошивку. Всё руками, от 0 до 100.",
+          "en": "I work on drones and microcontrollers: I draw the schematic, route the board and write the firmware. Hands-on, start to finish."
+        }
+      ],
+      "items": []
+    },
+    {
+      "id": "fact70",
+      "title": {
+        "ru": "Около 70 % компонентов на моих платах — российского производства",
+        "en": "About 70% of the components on my boards are made in Russia"
+      },
+      "body": [
+        {
+          "ru": "Например, в основе ter-1 и BSync — российские микроконтроллеры.",
+          "en": "ter-1 and BSync, for example, are based on Russian microcontrollers."
+        }
+      ],
+      "items": [],
+      "anchors": [
+        {
+          "label": {
+            "ru": "ter-1",
+            "en": "ter-1"
+          },
+          "project": "ter-1"
+        },
+        {
+          "label": {
+            "ru": "BSync",
+            "en": "BSync"
+          },
+          "project": "bsync-firmware"
+        }
+      ]
+    },
+    {
+      "id": "projects",
+      "title": {
+        "ru": "Проекты",
+        "en": "Projects"
+      },
+      "body": [],
+      "items": []
+    },
+    {
+      "id": "skills",
+      "title": {
+        "ru": "Навыки",
+        "en": "Skills"
+      },
+      "body": [],
+      "items": [],
+      "groups": [
+        {
+          "label": {
+            "ru": "Языки",
+            "en": "Languages"
+          },
+          "value": {
+            "ru": "C, C++, ассемблер",
+            "en": "C, C++, assembly"
+          }
+        },
+        {
+          "label": {
+            "ru": "Платформы",
+            "en": "Platforms"
+          },
+          "value": {
+            "ru": "ESP32, STM32",
+            "en": "ESP32, STM32"
+          }
+        },
+        {
+          "label": {
+            "ru": "Печатные платы",
+            "en": "PCB design"
+          },
+          "value": {
+            "ru": "EasyEDA; осваиваю Altium Designer",
+            "en": "EasyEDA; learning Altium Designer"
+          }
+        },
+        {
+          "label": {
+            "ru": "Корпуса и 3D",
+            "en": "Enclosures and 3D"
+          },
+          "value": {
+            "ru": "КОМПАС-3D и другие среды; печатаю корпуса и детали на 3D-принтере",
+            "en": "KOMPAS-3D and other tools; I 3D-print enclosures and parts"
+          }
+        },
+        {
+          "label": {
+            "ru": "Робоплатформы",
+            "en": "Robot platforms"
+          },
+          "value": {
+            "ru": "проектирую и веду по ним курс для студентов",
+            "en": "I design them and teach a course on them"
+          }
+        },
+        {
+          "label": {
+            "ru": "Монтаж и пайка",
+            "en": "Assembly and soldering"
+          },
+          "value": {
+            "ru": "выводной и SMD-монтаж, монтаж и демонтаж элементов; IPC-A-600, IPC-A-610",
+            "en": "through-hole and SMD assembly, mounting and removing components; IPC-A-600, IPC-A-610"
+          }
+        },
+        {
+          "label": {
+            "ru": "Инструменты",
+            "en": "Tools"
+          },
+          "value": {
+            "ru": "VS Code, Visual Studio, ESP-IDF",
+            "en": "VS Code, Visual Studio, ESP-IDF"
+          }
+        }
+      ]
+    },
+    {
+      "id": "experience",
+      "title": {
+        "ru": "Опыт",
+        "en": "Experience"
+      },
+      "body": [],
+      "items": [],
+      "org": {
+        "ru": "Петровский колледж, Санкт-Петербург",
+        "en": "Petrovsky College, Saint Petersburg"
+      },
+      "entries": [
+        {
+          "title": {
+            "ru": "Заведующий учебной мастерской и преподаватель",
+            "en": "Training workshop manager and teacher"
+          },
+          "period": {
+            "ru": "март 2026 – н. в.",
+            "en": "Mar 2026 – present"
+          },
+          "items": [
+            {
+              "ru": "Преподаю основы алгоритмизации и программирования на C/C++ и техническое обслуживание ПК.",
+              "en": "I teach the fundamentals of algorithms and programming in C/C++, and PC maintenance."
+            },
+            {
+              "ru": "Веду дополнительные курсы: пайка, монтаж и демонтаж элементов на платах; проектирование корпусов в разных средах 3D-моделирования; проектирование робоплатформ.",
+              "en": "I run extra courses: soldering, mounting and removing components on boards; enclosure design in various 3D modeling tools; robot platform design."
+            },
+            {
+              "ru": "Готовлю студентов к чемпионату «Профессионалы» по 3D-моделированию.",
+              "en": "I prepare students for the Professionals championship in 3D modeling."
+            },
+            {
+              "ru": "Осматриваю технику мастерской и слежу, чтобы с ней правильно обращались.",
+              "en": "I inspect the workshop equipment and make sure it is handled properly."
+            },
+            {
+              "ru": "Отвечаю за материально-техническое обеспечение мастерской и организацию закупок.",
+              "en": "I handle the workshop's supplies and equipment, including organizing purchases."
+            },
+            {
+              "ru": "Ищу партнёров для колледжа, привлекаю финансовые и материальные средства.",
+              "en": "I look for partners for the college and raise funding and material resources."
+            }
+          ]
+        },
+        {
+          "title": {
+            "ru": "Техник",
+            "en": "Technician"
+          },
+          "period": {
+            "ru": "январь 2024 – март 2026",
+            "en": "Jan 2024 – Mar 2026"
+          },
+          "items": [
+            {
+              "ru": "Первая линия поддержки: типовые неисправности ПК и периферии.",
+              "en": "First-line support: common PC and peripheral faults."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "education",
+      "title": {
+        "ru": "Образование",
+        "en": "Education"
+      },
+      "body": [],
+      "items": [],
+      "entries": [
+        {
+          "title": {
+            "ru": "Петровский колледж",
+            "en": "Petrovsky College"
+          },
+          "period": {
+            "ru": "выпуск летом 2026",
+            "en": "graduated in summer 2026"
+          },
+          "items": [
+            {
+              "ru": "Специальность 09.02.01 «Компьютерные системы и комплексы». Квалификация: техник по компьютерным системам и комплексам.",
+              "en": "Specialty 09.02.01 Computer Systems and Complexes. Qualification: computer systems technician."
+            }
+          ]
+        },
+        {
+          "title": {
+            "ru": "Дополнительное образование",
+            "en": "Further training"
+          },
+          "period": null,
+          "items": [
+            {
+              "ru": "Дополнительное профессиональное образование и повышение квалификации по программированию, 3D-моделированию и проектированию печатных плат.",
+              "en": "Continuing professional education and advanced training in programming, 3D modeling and PCB design."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contacts",
+      "title": {
+        "ru": "Контакты",
+        "en": "Contact"
+      },
+      "body": [],
+      "items": []
+    }
+  ],
+  "ui": {
+    "skipLink": {
+      "ru": "Перейти к содержимому",
+      "en": "Skip to content"
+    },
+    "navLabel": {
+      "ru": "Разделы сайта",
+      "en": "Site sections"
+    },
+    "langSwitchLabel": {
+      "ru": "Язык сайта",
+      "en": "Site language"
+    },
+    "home": {
+      "ru": "Главная",
+      "en": "Home"
+    },
+    "allProjects": {
+      "ru": "Все проекты",
+      "en": "All projects"
+    },
+    "credits": {
+      "ru": "Авторы и лицензии",
+      "en": "Credits and licenses"
+    },
+    "repoSoon": {
+      "ru": "Репозиторий скоро",
+      "en": "Repository coming soon"
+    },
+    "openRepoHint": {
+      "ru": "открыть репозиторий в новой вкладке",
+      "en": "open the repository in a new tab"
+    },
+    "showLinks": {
+      "ru": "Репозитории",
+      "en": "Repositories"
+    },
+    "statusIdea": {
+      "ru": "идея",
+      "en": "idea"
+    },
+    "statusInProgress": {
+      "ru": "в разработке",
+      "en": "in progress"
+    },
+    "statusDone": {
+      "ru": "завершён",
+      "en": "completed"
+    },
+    "yearUnknown": {
+      "ru": "—",
+      "en": "—"
+    },
+    "droneTemporary": {
+      "ru": "Модель временная",
+      "en": "Temporary model"
+    },
+    "resumePdf": {
+      "ru": "Скачать резюме (PDF)",
+      "en": "Download CV (PDF)"
+    },
+    "notFoundTitle": {
+      "ru": "Страница не найдена",
+      "en": "Page not found"
+    },
+    "notFoundText": {
+      "ru": "По этому адресу ничего нет. Возможно, ссылка устарела или в ней опечатка.",
+      "en": "There is nothing at this address. The link may be out of date or mistyped."
+    },
+    "chooseLanguage": {
+      "ru": "Выберите язык",
+      "en": "Choose a language"
+    },
+    "creditsBackground": {
+      "ru": "Фон",
+      "en": "Background"
+    },
+    "creditsModel": {
+      "ru": "Модель дрона",
+      "en": "Drone model"
+    },
+    "creditsFonts": {
+      "ru": "Шрифты и библиотеки",
+      "en": "Fonts and libraries"
+    },
+    "newTab": {
+      "ru": ", открывается в новой вкладке",
+      "en": ", opens in a new tab"
+    },
+    "menu": {
+      "ru": "Меню",
+      "en": "Menu"
+    },
+    "menuClose": {
+      "ru": "Закрыть меню",
+      "en": "Close menu"
+    },
+    "resumePdfShort": {
+      "ru": "Резюме (PDF)",
+      "en": "CV (PDF)"
+    },
+    "reposCount": {
+      "ru": "Репозитории: {n}",
+      "en": "Repositories: {n}"
+    },
+    "reposToggleAria": {
+      "ru": "Показать список репозиториев проекта",
+      "en": "Show the project's repositories"
+    },
+    "calloutsHeading": {
+      "ru": "Характеристики",
+      "en": "Specifications"
+    },
+    "calloutPending": {
+      "ru": "[УТОЧНИТЬ]",
+      "en": "[TBC]"
+    },
+    "calloutPendingSr": {
+      "ru": "значение уточняется",
+      "en": "to be confirmed"
+    },
+    "droneFigure": {
+      "ru": "Трёхмерная модель дрона самолётного типа над полем. Модель временная",
+      "en": "3D model of a fixed-wing drone above a field. Temporary model"
+    },
+    "closeUp": {
+      "ru": "Рассмотреть ближе",
+      "en": "Take a closer look"
+    },
+    "closeUpBack": {
+      "ru": "Вернуть",
+      "en": "Back"
+    },
+    "preloaderLabel": {
+      "ru": "Загрузка сайта",
+      "en": "Loading the site"
+    },
+    "preloaderSkip": {
+      "ru": "Пропустить загрузку",
+      "en": "Skip loading"
+    },
+    "projectsList": {
+      "ru": "Список проектов",
+      "en": "Project list"
+    },
+    "contactsList": {
+      "ru": "Контакты",
+      "en": "Contact links"
+    },
+    "factAnchorAria": {
+      "ru": "Перейти к проекту {name}",
+      "en": "Go to the {name} project"
+    },
+    "backToTop": {
+      "ru": "К началу",
+      "en": "Back to top"
+    },
+    "copyright": {
+      "ru": "© {year} Александр Терсков",
+      "en": "© {year} Aleksandr Terskov"
+    },
+    "email": {
+      "ru": "E-mail",
+      "en": "Email"
+    },
+    "langChanged": {
+      "ru": "Язык сайта: русский",
+      "en": "Site language: English"
+    },
+    "creditsIntro": {
+      "ru": "Откуда взяты фотография, модель, шрифты и библиотеки сайта и на каких условиях они используются.",
+      "en": "Where the site's photo, model, fonts and libraries come from, and the terms they are used under."
+    },
+    "creditsModelText": {
+      "ru": "Модель временная: её построили для этого сайта, позже её заменит дрон владельца.",
+      "en": "Temporary model built for this site. It will later be replaced with the owner's drone."
+    }
+  },
+  "credits": [
+    {
+      "item": {
+        "ru": "Шрифт Commissioner",
+        "en": "Commissioner typeface"
+      },
+      "author": "Kostas Bartsokas, The Commissioner Project Authors",
+      "license": {
+        "ru": "SIL Open Font License 1.1",
+        "en": "SIL Open Font License 1.1"
+      },
+      "url": "https://github.com/google/fonts/blob/main/ofl/commissioner/OFL.txt"
+    },
+    {
+      "item": {
+        "ru": "Шрифт PT Mono (лог загрузки)",
+        "en": "PT Mono typeface (loading log)"
+      },
+      "author": "ParaType",
+      "license": {
+        "ru": "SIL Open Font License 1.1",
+        "en": "SIL Open Font License 1.1"
+      },
+      "url": "https://github.com/google/fonts/blob/main/ofl/ptmono/OFL.txt"
+    },
+    {
+      "item": {
+        "ru": "Библиотека three.js (3D-сцена)",
+        "en": "three.js library (3D scene)"
+      },
+      "author": "three.js authors",
+      "license": {
+        "ru": "MIT",
+        "en": "MIT"
+      },
+      "url": "https://github.com/mrdoob/three.js/blob/dev/LICENSE"
+    },
+    {
+      "item": {
+        "ru": "Библиотека GSAP с ScrollTrigger и SplitText (анимации)",
+        "en": "GSAP with ScrollTrigger and SplitText (animation)"
+      },
+      "author": "Webflow (GreenSock)",
+      "license": {
+        "ru": "GSAP Standard License (бесплатная, не открытая)",
+        "en": "GSAP Standard License (free, not open source)"
+      },
+      "url": "https://github.com/greensock/GSAP"
+    },
+    {
+      "item": {
+        "ru": "Библиотека Lenis (плавная прокрутка)",
+        "en": "Lenis library (smooth scrolling)"
+      },
+      "author": "darkroom.engineering",
+      "license": {
+        "ru": "MIT",
+        "en": "MIT"
+      },
+      "url": "https://github.com/darkroomengineering/lenis"
+    }
+  ],
+  "ogImage": null,
+  "preloader": {
+    "lines": {
+      "start": "boot: reset, starting loader",
+      "lang": "cfg: lang={lang}",
+      "content": "load: content ............ ok",
+      "fonts": "load: fonts .............. ok",
+      "webgl": "init: webgl context ...... ok",
+      "model_start": "load: drone model ........ start",
+      "model_progress": "load: drone model ........ {pct}%",
+      "model": "load: drone model ........ ok, {kb} KB",
+      "light": "init: scene light ........ ok",
+      "projects": "mount: projects index, {count} entries",
+      "scroll": "init: scroll ............. ok",
+      "ready": "ready, handing over to scene",
+      "fly_in": "scene: drone inbound",
+      "close_up": "scene: close-up, specs on",
+      "return": "scene: specs off, returning",
+      "parked": "scene: drone in hero position",
+      "webgl_fail": "init: webgl context ...... skip, static frame",
+      "model_fail": "load: drone model ........ fail, static frame",
+      "reduced_motion": "cfg: reduced motion, no fly-in",
+      "sky": "load: sky layer .......... ok"
+    }
+  }
+}

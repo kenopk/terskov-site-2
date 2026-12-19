@@ -1,0 +1,564 @@
+/**
+ * Пререндер страниц в строки HTML. Работает в Node (сборка, dev-сервер) и в тестах.
+ * Весь текст есть в HTML без JS (R2); атрибуты data-i18n* нужны клиенту для
+ * переключения языка без перезагрузки (R3).
+ *
+ * Соглашения разметки для клиента (src/client/i18n.ts):
+ *   data-i18n="key"                    — textContent из словаря
+ *   data-i18n-attr="attr:key;attr:key" — атрибуты из словаря
+ *   data-route="projects" [data-hash]  — href = путь страницы на текущем языке
+ *   data-abs-route="home"              — абсолютный адрес (canonical, og:url)
+ *   data-href-tpl="/resume-{lang}.pdf" — href по шаблону
+ *   data-lang-switch="en"              — переключатель языка (ссылка или, в превью, кнопка)
+ *
+ * Слои v3 (концепт разд. 19, R24/R25): фиксированное небо (.sky: постер/градиент + холст сцены),
+ * поверх — прозрачная страница с полупрозрачными размытыми плашками (.plate).
+ *
+ * Превью (preview: true) — одна страница для артефакта claude.ai: все пути относительные (base './'),
+ * язык меняется только внутри страницы, «Все проекты» и «Авторы» раскрываются на месте, без PDF.
+ */
+import type { Content } from '../content/content.ts';
+import type { Project } from '../content/projects.ts';
+import { LANGS, type Lang, type PreloaderEvent, type SectionId } from '../content/schema.ts';
+import { LANG_META, LANG_STORAGE_KEY, otherLang } from '../shared/langs.ts';
+import { detectLang } from '../shared/lang.ts';
+import { NAV_SECTIONS, SECTION_LAYOUT } from '../shared/layout.ts';
+import { ROUTES, type Route, routePath } from '../shared/routes.ts';
+import { type Dictionaries, buildDictionaries, translator } from './dictionary.ts';
+import { attrs, esc, jsonForScript } from './html.ts';
+import { arrow } from './icons.ts';
+
+export interface ImageRef {
+  src: string;
+  /** srcset с базовым путём (необязательно) */
+  srcset?: string;
+  width?: number;
+  height?: number;
+  /** Вариант для портретной ориентации (телефон) */
+  portrait?: string;
+}
+
+export interface RenderContext {
+  content: Content;
+  lang: Lang;
+  route: Route;
+  config: { base: string; siteUrl: string };
+  assets: {
+    scripts: string[];
+    styles: string[];
+    /** <link rel=preload> (шрифты из манифеста Vite) */
+    preload?: Array<{ href: string; as: 'font' | 'image'; type?: string }>;
+    /** Постер неба (статичный кадр сцены); null — градиент */
+    poster?: ImageRef | null;
+    /** Статичные рендеры дрона для запасного режима (без сцены/WebGL, reduced motion) */
+    stills?: { hero: ImageRef; close: ImageRef } | null;
+  };
+  /** Сборка-превью для артефакта (одна страница) */
+  preview?: boolean;
+}
+
+/** Данные, которые клиент читает из <script id="site-data">. */
+export interface SiteData {
+  lang: Lang;
+  route: Route;
+  base: string;
+  siteUrl: string;
+  preview: boolean;
+  dict: Dictionaries;
+  drone: Content['drone'];
+  background: Content['site']['background'];
+  /** Порядок секций главной */
+  sections: SectionId[];
+  /** Строки лога прелоадера (на английском в обеих версиях — решение копирайтера) */
+  preloader: Partial<Record<PreloaderEvent, string>>;
+  projectsCount: number;
+}
+
+type T = (k: string) => string;
+
+const absUrl = (siteUrl: string, base: string, path: string) => siteUrl + path.slice(base.length);
+
+/** x-default: для главной — корень с выбором языка, для остальных — английская версия. */
+const xDefault = (config: RenderContext['config'], route: Route) =>
+  route === 'home' ? config.siteUrl : absUrl(config.siteUrl, config.base, routePath('en', route, config.base));
+
+/** До первой отрисовки: класс js (прелоадер и анимации) и признак повторного захода в сессии. */
+const BOOT_SCRIPT = `(function(d){d.classList.add('js');try{if(sessionStorage.getItem('preloader.seen'))d.classList.add('repeat')}catch(e){}})(document.documentElement)`;
+
+// ---------- общие части ----------
+
+function head(c: RenderContext, t: T): string {
+  const { config, lang, route, assets, content, preview } = c;
+  const abs = (l: Lang) => absUrl(config.siteUrl, config.base, routePath(l, route, config.base));
+  const other = otherLang(lang);
+  const seo = preview
+    ? `<meta name="claude:search" content="${esc(t('meta.home.description'))}">`
+    : `<link rel="canonical"${attrs({ href: abs(lang), 'data-abs-route': route })}>
+${LANGS.map((l) => `<link rel="alternate"${attrs({ hreflang: l, href: abs(l) })}>`).join('\n')}
+<link rel="alternate" hreflang="x-default"${attrs({ href: xDefault(config, route) })}>
+<meta property="og:type" content="website">
+<meta property="og:title"${attrs({ content: t(`meta.${route}.title`), 'data-i18n-attr': `content:meta.${route}.title` })}>
+<meta property="og:description"${attrs({ content: t(`meta.${route}.description`), 'data-i18n-attr': `content:meta.${route}.description` })}>
+<meta property="og:url"${attrs({ content: abs(lang), 'data-abs-route': route })}>
+<meta property="og:locale"${attrs({ content: LANG_META[lang].ogLocale })}>
+<meta property="og:locale:alternate"${attrs({ content: LANG_META[other].ogLocale })}>
+${content.site.ogImage ? `<meta property="og:image"${attrs({ content: absUrl(config.siteUrl, config.base, config.base + content.site.ogImage) })}>` : ''}`;
+  const preload = (assets.preload ?? [])
+    .map((p) => `<link rel="preload"${attrs({ href: p.href, as: p.as, type: p.type, crossorigin: p.as === 'font' ? '' : null })}>`)
+    .join('\n');
+  const poster = assets.poster && route === 'home'
+    ? `<link rel="preload" as="image"${attrs({ href: assets.poster.src, imagesrcset: assets.poster.srcset, imagesizes: assets.poster.srcset ? '100vw' : null, media: assets.poster.portrait ? '(orientation: landscape)' : null, fetchpriority: 'high' })}>`
+    : '';
+  return `<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="meta.${route}.title">${esc(t(`meta.${route}.title`))}</title>
+${seo}
+<meta name="description"${attrs({ content: t(`meta.${route}.description`), 'data-i18n-attr': `content:meta.${route}.description` })}>
+<meta name="theme-color" content="#2A63D6">
+<link rel="icon" type="image/svg+xml"${attrs({ href: `${config.base}favicon.svg` })}>
+<script>${BOOT_SCRIPT}</script>
+${preload}
+${poster}
+${assets.styles.map((h) => `<link rel="stylesheet"${attrs({ href: h })}>`).join('\n')}
+${assets.scripts.map((s) => `<script type="module"${attrs({ src: s })}></script>`).join('\n')}
+</head>`;
+}
+
+/** Элемент с текстом из словаря и атрибутом data-i18n. */
+function tx(t: T, key: string, tag = 'span', extra: Record<string, string | boolean | null | undefined> = {}) {
+  return `<${tag}${attrs({ ...extra, 'data-i18n': key })}>${esc(t(key))}</${tag}>`;
+}
+
+function routeLink(c: RenderContext, t: T, route: Route, key: string, hash = '', cls: string | null = null) {
+  return `<a${attrs({ class: cls, href: routePath(c.lang, route, c.config.base) + hash, 'data-route': route, 'data-hash': hash || null, 'data-i18n': key })}>${esc(t(key))}</a>`;
+}
+
+const newTab = (t: T) => tx(t, 'ui.newTab', 'span', { class: 'visually-hidden' });
+
+/** Плашка: фон (полупрозрачный, размытый, скошенный — CSS) и содержимое. */
+const plate = (side: string, body: string, cls = '') =>
+  `<div class="plate plate--${side}${cls ? ` ${cls}` : ''}" data-plate="${side}"><div class="plate__bg" aria-hidden="true"></div><div class="plate__body">${body}</div></div>`;
+
+function pdfLink(c: RenderContext, t: T, key: 'ui.resumePdf' | 'ui.resumePdfShort', cls: string): string {
+  if (c.preview) return ''; // в артефакте загрузки запрещены песочницей
+  return `<a${attrs({
+    class: cls,
+    href: `${c.config.base}resume-${c.lang}.pdf`,
+    'data-href-tpl': `${c.config.base}resume-{lang}.pdf`,
+    download: true,
+    type: 'application/pdf',
+  })}>${tx(t, key)} ${arrow('down')}</a>`;
+}
+
+function langSwitch(c: RenderContext, t: T): string {
+  const items = LANGS.map((l) => {
+    const current = l === c.lang;
+    const common = { lang: l, 'aria-label': `${LANG_META[l].label}, ${LANG_META[l].name}`, 'data-lang-switch': l, class: 'lang-switch__item' };
+    return c.preview
+      ? `<li><button${attrs({ ...common, type: 'button', 'aria-pressed': String(current) })}>${LANG_META[l].label}</button></li>`
+      : `<li><a${attrs({ ...common, href: routePath(l, c.route, c.config.base), hreflang: l, 'aria-current': current ? 'true' : null })}>${LANG_META[l].label}</a></li>`;
+  }).join('');
+  return `<ul${attrs({ class: 'lang-switch', 'aria-label': t('ui.langSwitchLabel'), 'data-i18n-attr': 'aria-label:ui.langSwitchLabel' })}>${items}<li class="lang-switch__bar" role="presentation" aria-hidden="true"></li></ul>`;
+}
+
+function header(c: RenderContext, t: T): string {
+  const home = c.route === 'home';
+  const nav = home
+    ? NAV_SECTIONS.map((id) => `<li><a${attrs({ href: `#${id}`, 'data-nav': id, 'data-i18n': `section.${id}.title` })}>${esc(t(`section.${id}.title`))}</a></li>`).join('')
+    : `<li>${routeLink(c, t, 'home', 'ui.home')}</li><li>${routeLink(c, t, 'projects', 'ui.allProjects')}</li><li>${routeLink(c, t, 'credits', 'ui.credits')}</li>`;
+  const name = home ? '' : `<a${attrs({ class: 'site-header__name', href: routePath(c.lang, 'home', c.config.base), 'data-route': 'home', 'data-i18n': 'site.name' })}>${esc(t('site.name'))}</a>`;
+  return `<header class="site-header" data-header>
+${name}
+<div class="site-header__tab">
+<div class="site-header__bg" aria-hidden="true"></div>
+<nav class="site-nav" id="site-nav"${attrs({ 'aria-label': t('ui.navLabel'), 'data-i18n-attr': 'aria-label:ui.navLabel' })}>
+<ul class="site-nav__list">${nav}</ul>
+</nav>
+${langSwitch(c, t)}
+${pdfLink(c, t, 'ui.resumePdfShort', 'site-header__pdf')}
+<button${attrs({ type: 'button', class: 'site-header__menu', 'aria-expanded': 'false', 'aria-controls': 'site-nav', 'data-menu': true, hidden: true })}>${tx(t, 'ui.menu', 'span', { 'data-menu-open': true })}${tx(t, 'ui.menuClose', 'span', { 'data-menu-close': true, hidden: true })}</button>
+</div>
+</header>`;
+}
+
+function creditsBody(c: RenderContext, t: T, level: 2 | 3): string {
+  const { credits, background } = c.content.site;
+  const credit = c.content.drone.model.credit;
+  const h = `h${level}`;
+  const bg = background.mode === 'image'
+    ? `<p>«${esc(background.title)}» — ${esc(background.owner)}. ${esc(background.author)}</p>\n${tx(t, 'bg.license', 'p')}`
+    : tx(t, 'bg.license', 'p');
+  const link = (url: string | null) => (url ? ` <a${attrs({ href: url, target: '_blank', rel: 'noopener' })}>${esc(url.replace(/^https:\/\//, ''))}${newTab(t)} ${arrow('ne')}</a>` : '');
+  return `<div class="credits">
+${tx(t, 'ui.creditsIntro', 'p', { class: 'credits__intro' })}
+<section class="credits__group" aria-labelledby="credits-bg-${level}">
+${tx(t, 'ui.creditsBackground', h, { id: `credits-bg-${level}`, class: 'credits__title' })}
+${bg}
+</section>
+<section class="credits__group" aria-labelledby="credits-model-${level}">
+${tx(t, 'ui.creditsModel', h, { id: `credits-model-${level}`, class: 'credits__title' })}
+${c.content.drone.temporary ? tx(t, 'ui.creditsModelText', 'p') : ''}
+${credit ? `<p>${esc(credit.author)} — ${esc(credit.license)}${link(credit.url)}</p>` : ''}
+</section>
+<section class="credits__group" aria-labelledby="credits-other-${level}">
+${tx(t, 'ui.creditsFonts', h, { id: `credits-other-${level}`, class: 'credits__title' })}
+<ul class="credits__list">${credits.map((cr, i) => `<li>${tx(t, `credits.${i}.item`, 'span', { class: 'credits__item' })} — ${esc(cr.author)}. ${tx(t, `credits.${i}.license`)}.${link(cr.url)}</li>`).join('')}</ul>
+</section>
+</div>`;
+}
+
+function footer(c: RenderContext, t: T): string {
+  const credits = c.preview
+    ? `<button${attrs({ type: 'button', class: 'site-footer__credits link-like', 'aria-expanded': 'false', 'aria-controls': 'credits-panel', 'data-disclosure': 'credits' })}>${tx(t, 'ui.credits')}</button>`
+    : routeLink(c, t, 'credits', 'ui.credits', '', 'site-footer__credits');
+  const panel = c.preview
+    ? `<div class="site-footer__panel" id="credits-panel">${creditsBody(c, t, 2)}</div>`
+    : '';
+  return `<footer class="site-footer">
+<div class="site-footer__bg" aria-hidden="true"></div>
+<div class="site-footer__row">
+${credits}
+${tx(t, 'ui.copyright', 'p', { class: 'site-footer__copy' })}
+<a class="site-footer__top" href="#main">${tx(t, 'ui.backToTop')} ${arrow('up')}</a>
+</div>
+${panel}
+</footer>`;
+}
+
+function siteData(c: RenderContext, dict: Dictionaries): string {
+  const data: SiteData = {
+    lang: c.lang,
+    route: c.route,
+    base: c.config.base,
+    siteUrl: c.config.siteUrl,
+    preview: Boolean(c.preview),
+    dict,
+    drone: c.content.drone,
+    background: c.content.site.background,
+    sections: c.content.site.sections.map((s) => s.id),
+    preloader: c.content.site.preloader.lines,
+    projectsCount: c.content.projects.length,
+  };
+  return `<script type="application/json" id="site-data">${jsonForScript(data)}</script>`;
+}
+
+/** Фиксированный фон: постер неба (или градиент) + контейнер холста сцены. */
+function sky(c: RenderContext): string {
+  const p = c.assets.poster;
+  const img = p
+    ? `<img${attrs({ class: 'sky__poster', src: p.src, srcset: p.srcset, sizes: p.srcset ? '100vw' : null, width: p.width, height: p.height, alt: '', decoding: 'async', fetchpriority: 'high', 'data-sky-poster': true })}>`
+    : '';
+  const pic = p?.portrait
+    ? `<picture class="sky__picture"><source${attrs({ media: '(orientation: portrait)', srcset: p.portrait })}>${img}</picture>`
+    : img;
+  return `<div class="sky" aria-hidden="true">${pic}<div class="sky__scene" data-scene-mount></div></div>`;
+}
+
+function preloader(t: T, c: RenderContext): string {
+  if (c.route !== 'home') return '';
+  return `<div class="preloader" data-preloader>
+<div class="preloader__plate">
+<div class="preloader__bg" aria-hidden="true"></div>
+<pre class="preloader__log" data-preloader-log aria-hidden="true"></pre>
+<div class="preloader__runway" aria-hidden="true"><span class="preloader__track"><span class="preloader__done" data-preloader-bar></span></span><span class="preloader__pct" data-preloader-pct>0 %</span></div>
+${tx(t, 'ui.preloaderSkip', 'button', { type: 'button', class: 'preloader__skip link-like', 'data-preloader-skip': true })}
+</div>
+</div>`;
+}
+
+function layout(c: RenderContext, main: string): string {
+  const dict = buildDictionaries(c.content);
+  const t = translator(dict[c.lang]);
+  return `<!doctype html>
+<html${attrs({ lang: c.lang, 'data-route': c.route, class: c.preview ? 'is-preview' : null })}>
+${head(c, t)}
+<body>
+${sky(c)}
+<div class="leaders" data-scene-layer aria-hidden="true"></div>
+${preloader(t, c)}
+<p class="visually-hidden" role="status" aria-live="polite" data-live></p>
+${tx(t, 'ui.skipLink', 'a', { class: 'skip-link', href: '#main' })}
+${header(c, t)}
+<main id="main" tabindex="-1">
+${main}
+</main>
+${footer(c, t)}
+${siteData(c, dict)}
+</body>
+</html>
+`;
+}
+
+// ---------- проекты ----------
+
+const hostPath = (url: string) => url.replace(/^https:\/\//, '').replace(/\/$/, '');
+
+function projectRow(p: Project, t: T, level: 2 | 3, extra = false): string {
+  const k = (s: string) => `project.${p.slug}.${s}`;
+  const h = `h${level}`;
+  const kind = p.links.length > 1 ? 'many' : p.primaryRepo ? 'repo' : 'none';
+  // Год не выводим, если его нет (R14, Ф4)
+  const year = p.year !== null ? `<span class="project__year">${p.year}</span>` : '';
+  const meta = `<div class="project__meta">${year}${tx(t, `status.${p.status}`, 'span', { class: 'project__status' })}${
+    p.tags.length ? `<span class="project__tags">${p.tags.map((g) => `<span class="project__tag">${esc(g)}</span>`).join(' ')}</span>` : ''
+  }</div>`;
+  const summary = tx(t, k('summary'), 'p', { class: 'project__summary' });
+  let title: string;
+  let action: string;
+  let after = '';
+  if (kind === 'repo') {
+    const url = p.primaryRepo!.url;
+    title = `<${h} class="project__title"><a${attrs({ class: 'project__link', href: url, target: '_blank', rel: 'noopener', 'data-host': hostPath(url).split('/')[0] })}>${tx(t, k('title'))}<span class="visually-hidden">, </span>${tx(t, 'ui.openRepoHint', 'span', { class: 'visually-hidden' })}</a></${h}>`;
+    action = `<span class="project__arrow" aria-hidden="true">${arrow('ne')}</span>`;
+    after = `<p class="project__url" aria-hidden="true">${esc(hostPath(url))}</p>`;
+  } else if (kind === 'many') {
+    const id = `links-${p.slug}`;
+    title = `<${h} class="project__title">${tx(t, k('title'))}</${h}>`;
+    action = `<button${attrs({ type: 'button', class: 'project__toggle', 'aria-expanded': 'true', 'aria-controls': id, 'data-disclosure': true, hidden: true })}>${tx(t, k('reposCount'))} ${arrow('down', 'project__chevron')}</button><span class="project__arrow" aria-hidden="true" data-no-js-arrow>${arrow('down')}</span>`;
+    after = `<div class="project__drawer" data-drawer><ul${attrs({ class: 'project__links', id })}>${p.links
+      .map((l, i) => `<li><a${attrs({ href: l.url, target: '_blank', rel: 'noopener', 'data-kind': l.kind, 'data-host': hostPath(l.url).split('/')[0] })}>${tx(t, k(`link.${i}`))}<span class="project__link-url" aria-hidden="true">${esc(hostPath(l.url))}</span>${newTab(t)} ${arrow('ne')}</a></li>`)
+      .join('')}</ul></div>`;
+  } else {
+    title = `<${h} class="project__title">${tx(t, k('title'))}</${h}>`;
+    action = tx(t, 'ui.repoSoon', 'span', { class: 'project__soon' });
+  }
+  return `<li${attrs({ class: 'project', id: `project-${p.slug}`, 'data-project': p.slug, 'data-kind': kind, 'data-extra': extra || null, hidden: extra || null })}>
+<div class="project__main">${title}${summary}${kind === 'repo' ? after : ''}</div>
+${meta}
+<div class="project__action">${action}</div>
+${kind === 'many' ? after : ''}
+</li>`;
+}
+
+const projectList = (list: Project[], t: T, level: 2 | 3, extra: Project[] = []) =>
+  `<ul${attrs({ class: 'projects', 'aria-label': t('ui.projectsList'), 'data-i18n-attr': 'aria-label:ui.projectsList' })}>\n${[
+    ...list.map((p) => projectRow(p, t, level)),
+    ...extra.map((p) => projectRow(p, t, level, true)),
+  ].join('\n')}\n</ul>`;
+
+// ---------- главная ----------
+
+function sectionOf(c: RenderContext, id: SectionId) {
+  return c.content.site.sections.find((x) => x.id === id)!;
+}
+
+const paras = (c: RenderContext, t: T, id: SectionId, cls = '') =>
+  sectionOf(c, id).body.map((_, i) => tx(t, `section.${id}.body.${i}`, 'p', { class: cls || null, 'data-flow': 'lines' })).join('\n');
+
+const sectionTitle = (t: T, id: SectionId, cls = 'h2') =>
+  tx(t, `section.${id}.title`, 'h2', { id: `${id}-title`, class: cls, 'data-flow': 'words' });
+
+function heroSection(c: RenderContext, t: T): string {
+  const { drone } = c.content;
+  const callouts = drone.callouts.map((co, i) => {
+    const id = typeof co.anchor === 'string' ? co.anchor.replace(/^anchor_/, '') : `c${i}`;
+    const value = co.value
+      ? tx(t, `callout.${i}.value`, 'span', { class: 'callout__value' })
+      : `${tx(t, `callout.${i}.value`, 'span', { class: 'callout__value', 'aria-hidden': 'true' })}${tx(t, 'ui.calloutPendingSr', 'span', { class: 'visually-hidden' })}`;
+    return `<div${attrs({ class: 'callout', 'data-callout': id, 'data-anchor': typeof co.anchor === 'string' ? co.anchor : JSON.stringify(co.anchor) })}><dt class="callout__label">${tx(t, `callout.${i}.label`)}</dt><dd class="callout__dd">${value}</dd></div>`;
+  }).join('');
+  const s = c.assets.stills;
+  const still = s
+    ? `<img${attrs({ class: 'drone__still', src: s.hero.src, width: s.hero.width, height: s.hero.height, alt: '', loading: 'lazy', decoding: 'async', 'data-drone-still': true, 'data-close-src': s.close.src })}>`
+    : '';
+  return `<section id="hero" class="section hero" aria-labelledby="hero-title" data-section="hero" data-text="left">
+<div class="hero__head" data-hero-name>
+<div class="hero__haze" aria-hidden="true"></div>
+<h1${attrs({ id: 'hero-title', class: 'hero__name', 'data-i18n': 'site.name' })}>${esc(t('site.name'))}</h1>
+${tx(t, 'site.role', 'p', { class: 'hero__role', 'data-flow': 'words' })}
+</div>
+${plate('left', paras(c, t, 'hero', 'hero__lead'), 'hero__plate')}
+<figure${attrs({ class: 'drone', 'aria-label': t('ui.droneFigure'), 'data-i18n-attr': 'aria-label:ui.droneFigure', 'data-drone-figure': true })}>
+<div class="drone__slot" data-drone-slot>${still}</div>
+<figcaption class="drone__caption">
+${drone.temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'drone__temp tag', 'data-drone-temp': true }) : ''}
+<button type="button" class="drone__closeup" data-closeup hidden aria-pressed="false">${tx(t, 'ui.closeUp', 'span', { 'data-closeup-label': true })}</button>
+</figcaption>
+<dl${attrs({ class: 'callouts', 'aria-label': t('ui.calloutsHeading'), 'data-i18n-attr': 'aria-label:ui.calloutsHeading', 'data-scene-callouts': true })}>${callouts}</dl>
+</figure>
+</section>`;
+}
+
+function fact70Section(c: RenderContext, t: T): string {
+  const s = sectionOf(c, 'fact70');
+  const anchors = s.anchors.length
+    ? `<p class="fact__anchors">${s.anchors.map((a, i) => `<a${attrs({ class: 'fact__anchor', href: `#project-${a.project}`, 'aria-label': t(`section.fact70.anchors.${i}.aria`), 'data-i18n-attr': `aria-label:section.fact70.anchors.${i}.aria` })}>${tx(t, `section.fact70.anchors.${i}.label`)} ${arrow('down')}</a>`).join('')}</p>`
+    : '';
+  const body = `${sectionTitle(t, 'fact70', 'statement')}
+${paras(c, t, 'fact70', 'subhead')}
+${anchors}`;
+  return wrapSection('fact70', body);
+}
+
+function projectsSection(c: RenderContext, t: T): string {
+  const featured = c.content.projects.filter((p) => p.featured);
+  const rest = c.preview ? c.content.projects.filter((p) => !p.featured) : [];
+  const more = c.preview
+    ? (rest.length ? `<p class="projects__more"><button type="button" class="link-like" data-reveal-projects>${tx(t, 'ui.allProjects')} ${arrow('down')}</button></p>` : '')
+    : `<p class="projects__more">${routeLink(c, t, 'projects', 'ui.allProjects')}</p>`;
+  return wrapSection('projects', `${sectionTitle(t, 'projects')}\n${projectList(featured, t, 3, rest)}\n${more}`);
+}
+
+function skillsSection(c: RenderContext, t: T): string {
+  const s = sectionOf(c, 'skills');
+  const rows = s.groups.map((_, i) => `<div class="skills__row" data-flow="item">${tx(t, `section.skills.groups.${i}.label`, 'dt', { class: 'caption' })}${tx(t, `section.skills.groups.${i}.value`, 'dd')}</div>`).join('');
+  const items = s.items.length ? `<ul class="list">${s.items.map((_, i) => tx(t, `section.skills.items.${i}`, 'li', { 'data-flow': 'item' })).join('')}</ul>` : '';
+  return wrapSection('skills', `${sectionTitle(t, 'skills')}\n${paras(c, t, 'skills')}\n${rows ? `<dl class="skills">${rows}</dl>` : ''}${items}`);
+}
+
+function entries(c: RenderContext, t: T, id: SectionId): string {
+  const s = sectionOf(c, id);
+  return s.entries.map((e, i) => {
+    const k = `section.${id}.entries.${i}`;
+    return `<article class="entry" data-flow="item">
+<header class="entry__head">${tx(t, `${k}.title`, 'h3', { class: 'entry__title' })}${e.period ? tx(t, `${k}.period`, 'p', { class: 'entry__period caption' }) : ''}</header>
+${e.items.length > 1
+    ? `<ul class="list list--dash">${e.items.map((_, j) => tx(t, `${k}.items.${j}`, 'li')).join('')}</ul>`
+    : e.items.map((_, j) => tx(t, `${k}.items.${j}`, 'p', { class: 'entry__text' })).join('')}
+</article>`;
+  }).join('\n');
+}
+
+function experienceSection(c: RenderContext, t: T): string {
+  const s = sectionOf(c, 'experience');
+  const org = s.org ? tx(t, 'section.experience.org', 'p', { class: 'subhead', 'data-flow': 'lines' }) : '';
+  return wrapSection('experience', `${sectionTitle(t, 'experience')}\n${org}\n${paras(c, t, 'experience')}\n${entries(c, t, 'experience')}`);
+}
+
+function educationSection(c: RenderContext, t: T): string {
+  return wrapSection('education', `${sectionTitle(t, 'education')}\n${paras(c, t, 'education')}\n${entries(c, t, 'education')}`);
+}
+
+function contactsSection(c: RenderContext, t: T): string {
+  const { contacts, links } = c.content.site;
+  const row = (label: string, value: string, href: string, external: boolean, aria?: string) =>
+    `<div class="contacts__row" data-flow="item"><dt class="caption">${label}</dt><dd><a${attrs({ href, target: external ? '_blank' : null, rel: external ? 'me noopener' : null, 'aria-label': aria ?? null, 'data-host': external ? hostPath(href).split('/')[0] : null })}><span class="contacts__value">${esc(value)}</span>${external ? `${newTab(t)} ${arrow('ne')}` : ''}</a></dd></div>`;
+  const tg = contacts.telegram.value;
+  const rows = [
+    contacts.email.value ? row(tx(t, 'ui.email'), contacts.email.value, `mailto:${contacts.email.value}`, false) : '',
+    tg ? row('Telegram', `@${tg.replace(/\/$/, '').split('/').pop()}`, tg, true) : '',
+    row('GitHub', hostPath(links.github), links.github, true),
+    row('GitFlic', hostPath(links.gitflic), links.gitflic, true),
+  ].join('');
+  const pdf = pdfLink(c, t, 'ui.resumePdf', 'contacts__pdf');
+  return wrapSection('contacts', `${sectionTitle(t, 'contacts')}
+<dl${attrs({ class: 'contacts', 'aria-label': t('ui.contactsList'), 'data-i18n-attr': 'aria-label:ui.contactsList' })}>${rows}</dl>
+${pdf ? `<p class="contacts__pdf-row" data-flow="item">${pdf}</p>` : ''}`);
+}
+
+function wrapSection(id: SectionId, body: string): string {
+  const side = SECTION_LAYOUT[id].text;
+  return `<section${attrs({ id, class: `section section--${side}`, 'aria-labelledby': `${id}-title`, 'data-section': id, 'data-text': side })}>
+${plate(side, body)}
+</section>`;
+}
+
+const SECTION_RENDER: Record<SectionId, (c: RenderContext, t: T) => string> = {
+  hero: heroSection,
+  fact70: fact70Section,
+  projects: projectsSection,
+  skills: skillsSection,
+  experience: experienceSection,
+  education: educationSection,
+  contacts: contactsSection,
+};
+
+function homeMain(c: RenderContext, t: T) {
+  return c.content.site.sections.map((s) => SECTION_RENDER[s.id](c, t)).join('\n');
+}
+
+// ---------- проекты и авторы ----------
+
+function projectsMain(c: RenderContext, t: T) {
+  // H1 — короткий «Все проекты», title вкладки — с именем (Ф7)
+  return `<section class="section section--wide page" aria-labelledby="page-title">
+${plate('wide', `${tx(t, 'ui.allProjects', 'h1', { id: 'page-title', class: 'h2', 'data-flow': 'words' })}
+${projectList(c.content.projects, t, 2)}
+<p class="projects__more">${routeLink(c, t, 'home', 'ui.home')}</p>`)}
+</section>`;
+}
+
+function creditsMain(c: RenderContext, t: T) {
+  return `<section class="section section--left page" aria-labelledby="page-title">
+${plate('left', `${tx(t, 'ui.credits', 'h1', { id: 'page-title', class: 'h2', 'data-flow': 'words' })}
+${creditsBody(c, t, 2)}`)}
+</section>`;
+}
+
+export function renderPage(c: RenderContext): string {
+  const t = translator(buildDictionaries(c.content)[c.lang]);
+  const main = c.route === 'home' ? homeMain(c, t) : c.route === 'projects' ? projectsMain(c, t) : creditsMain(c, t);
+  return layout(c, main);
+}
+
+// ---------- корень, 404, sitemap, robots ----------
+
+function bilingualShell(c: RenderContext, title: string, headExtra: string, body: string) {
+  return `<!doctype html>
+<html lang="ru" class="shell">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>
+<link rel="icon" type="image/svg+xml"${attrs({ href: `${c.config.base}favicon.svg` })}>
+${c.assets.styles.map((h) => `<link rel="stylesheet"${attrs({ href: h })}>`).join('\n')}
+${headExtra}
+</head>
+<body>
+<div class="sky" aria-hidden="true"></div>
+<main id="main" class="lang-choice">
+${plate('center', body)}
+</main>
+</body>
+</html>
+`;
+}
+
+const langLinks = (c: RenderContext) =>
+  `<ul class="lang-choice__list">${LANGS.map((l) => `<li><a${attrs({ href: routePath(l, 'home', c.config.base), hreflang: l, lang: l })}>${LANG_META[l].name}</a></li>`).join('')}</ul>`;
+
+/** dist/index.html: выбор языка скриптом (запомненный → язык браузера), без JS — ссылки. */
+export function renderRootIndex(c: RenderContext): string {
+  const { site } = c.content;
+  const base = c.config.base;
+  const script = `(function(){var detectLang=${detectLang.toString().replace(/\s+/g, ' ')};var s=null;try{s=localStorage.getItem(${JSON.stringify(LANG_STORAGE_KEY)})}catch(e){}var l=detectLang(s,navigator.languages||[navigator.language||'']);location.replace(${JSON.stringify(base)}+l+'/');})();`;
+  const headExtra = `<meta name="description"${attrs({ content: `${site.meta.home.description.ru} / ${site.meta.home.description.en}` })}>
+<link rel="canonical"${attrs({ href: c.config.siteUrl })}>
+${LANGS.map((l) => `<link rel="alternate"${attrs({ hreflang: l, href: absUrl(c.config.siteUrl, base, routePath(l, 'home', base)) })}>`).join('\n')}
+<link rel="alternate" hreflang="x-default"${attrs({ href: c.config.siteUrl })}>
+<script>${script}</script>`;
+  const body = `<h1 class="h2">${esc(site.name.ru)}<span lang="en" class="lang-choice__alt"> / ${esc(site.name.en)}</span></h1>
+<p>${esc(site.ui.chooseLanguage.ru)}<span lang="en"> / ${esc(site.ui.chooseLanguage.en)}</span></p>
+${langLinks(c)}`;
+  return bilingualShell(c, `${site.name.ru} / ${site.name.en}`, headExtra, body);
+}
+
+export function render404(c: RenderContext): string {
+  const { ui } = c.content.site;
+  const body = `<h1 class="h2">${esc(ui.notFoundTitle.ru)}<span lang="en" class="lang-choice__alt"> / ${esc(ui.notFoundTitle.en)}</span></h1>
+<p>${esc(ui.notFoundText.ru)}</p>
+<p lang="en">${esc(ui.notFoundText.en)}</p>
+${langLinks(c)}`;
+  return bilingualShell(c, `404 — ${ui.notFoundTitle.ru} / ${ui.notFoundTitle.en}`, '<meta name="robots" content="noindex">', body);
+}
+
+export function renderSitemap(config: RenderContext['config']): string {
+  const abs = (l: Lang, r: Route) => absUrl(config.siteUrl, config.base, routePath(l, r, config.base));
+  const urls = ROUTES.flatMap((r) =>
+    LANGS.map((l) => `  <url>
+    <loc>${esc(abs(l, r))}</loc>
+${LANGS.map((a) => `    <xhtml:link rel="alternate" hreflang="${a}" href="${esc(abs(a, r))}"/>`).join('\n')}
+    <xhtml:link rel="alternate" hreflang="x-default" href="${esc(xDefault(config, r))}"/>
+  </url>`),
+  );
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${urls.join('\n')}
+</urlset>
+`;
+}
+
+export function renderRobots(config: RenderContext['config']): string {
+  return `User-agent: *\nAllow: /\n\nSitemap: ${config.siteUrl}sitemap.xml\n`;
+}

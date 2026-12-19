@@ -1,0 +1,59 @@
+# Сборка и публикация на GitHub Pages при push в main (R5).
+# В настройках репозитория: Settings → Pages → Source: GitHub Actions.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22' # нужен >= 22.18: скрипты .ts запускаются без сборки (type stripping)
+          cache: npm
+
+      # Запасной шрифт с кириллицей для PDF (основной — Commissioner из npm @expo-google-fonts/commissioner).
+      - name: Install DejaVu fonts (PDF)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+        env:
+          # Полный адрес сайта, например https://kenopk.github.io/<repo>; BASE_PATH выводится из него.
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

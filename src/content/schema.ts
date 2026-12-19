@@ -1,0 +1,200 @@
+/**
+ * Схема контента сайта (Zod). Единственный источник правды о форме файлов
+ * content/site.json, content/drone.config.json и content/projects/<slug>/project.json.
+ * Сообщения об ошибках формирует src/content/validate.ts.
+ */
+import { z } from 'zod';
+
+export const LANGS = ['ru', 'en'] as const;
+export type Lang = (typeof LANGS)[number];
+
+/** Секции главной страницы в порядке по умолчанию. Сцена ориентируется на эти id. */
+export const SECTION_IDS = ['hero', 'fact70', 'projects', 'skills', 'experience', 'education', 'contacts'] as const;
+export type SectionId = (typeof SECTION_IDS)[number];
+
+/** Ключи строк интерфейса (тексты не зашиты в код — они в site.json → ui). */
+export const UI_KEYS = [
+  'skipLink', 'navLabel', 'langSwitchLabel', 'home', 'allProjects', 'credits', 'repoSoon', 'openRepoHint',
+  'showLinks', 'statusIdea', 'statusInProgress', 'statusDone', 'yearUnknown', 'droneTemporary',
+  'resumePdf', 'notFoundTitle', 'notFoundText', 'chooseLanguage', 'creditsBackground', 'creditsModel',
+  'creditsFonts', 'newTab',
+  // v3 (заявки копирайтера Ф6, концептолога К5/К11, motion B5)
+  'menu', 'menuClose', 'resumePdfShort', 'reposCount', 'reposToggleAria', 'calloutsHeading', 'calloutPending',
+  'calloutPendingSr', 'droneFigure', 'closeUp', 'closeUpBack', 'preloaderLabel', 'preloaderSkip', 'projectsList',
+  'contactsList', 'factAnchorAria', 'backToTop', 'copyright', 'email', 'langChanged', 'creditsIntro', 'creditsModelText',
+] as const;
+export type UiKey = (typeof UI_KEYS)[number];
+
+export const SUMMARY_MAX = 160;
+
+const text = z.string().trim().min(1);
+export const localized = z.strictObject({ ru: text, en: text });
+const localizedSummary = z.strictObject({ ru: text.max(SUMMARY_MAX), en: text.max(SUMMARY_MAX) });
+
+/** Только https и настоящий домен. */
+export const httpsUrl = z.url({ protocol: /^https$/, hostname: z.regexes.domain });
+
+/** Путь к файлу относительно корня сайта: без ведущего «/», без «..», без схемы. */
+const sitePath = z
+  .string()
+  .regex(/^(?!\/)(?!.*\.\.)(?![a-z]+:)[\w./-]+$/i, { error: 'путь относительно корня сайта, например assets/images/x.jpg' });
+
+const vec3 = z.tuple([z.number(), z.number(), z.number()], { error: 'ожидается [x, y, z] — три числа' });
+
+// ---------- project.json ----------
+
+export const LINK_KINDS = ['repo', 'demo', 'docs'] as const;
+export const STATUSES = ['idea', 'in-progress', 'done'] as const;
+export type Status = (typeof STATUSES)[number];
+
+export const linkSchema = z.strictObject({
+  label: localized,
+  url: httpsUrl,
+  kind: z.enum(LINK_KINDS),
+});
+
+export const projectSchema = z.strictObject({
+  title: localized,
+  summary: localizedSummary,
+  year: z.int().min(2000).max(2100).nullable(),
+  status: z.enum(STATUSES),
+  tags: z.array(text),
+  links: z.array(linkSchema),
+  order: z.number(),
+  featured: z.boolean(),
+  cover: sitePath.nullable().optional(),
+  /** Служебные пометки для редактора ([УТОЧНИТЬ] и т. п.), на сайт не выводятся */
+  todo: z.array(z.string()).optional(),
+});
+
+// ---------- site.json ----------
+
+const pageMeta = z.strictObject({ title: localized, description: localized });
+
+/** Запись «должность / учёба»: заголовок, период (может не быть), пункты (Ф8). */
+const entrySchema = z.strictObject({
+  title: localized,
+  period: localized.nullable().default(null),
+  items: z.array(localized).default([]),
+});
+
+const sectionSchema = z.strictObject({
+  id: z.enum(SECTION_IDS),
+  title: localized,
+  body: z.array(localized).default([]),
+  items: z.array(localized).default([]),
+  /** Организация над записями (опыт) */
+  org: localized.nullable().default(null),
+  /** Группы «подпись — строка» (навыки) */
+  groups: z.array(z.strictObject({ label: localized, value: localized })).default([]),
+  /** Должности или места учёбы (опыт, образование) */
+  entries: z.array(entrySchema).default([]),
+  /** Якоря на строки проектов (fact70 → ter-1, BSync); project — slug проекта с главной */
+  anchors: z.array(z.strictObject({ label: localized, project: z.string().regex(/^[a-z0-9-]+$/) })).default([]),
+});
+
+/** События лога прелоадера (строки — site.json → preloader.lines; тексты — копирайтер). */
+export const PRELOADER_EVENTS = [
+  'start', 'lang', 'content', 'fonts', 'sky', 'webgl', 'webgl_fail', 'model_start', 'model_progress', 'model',
+  'model_fail', 'light', 'projects', 'scroll', 'reduced_motion', 'ready', 'fly_in', 'close_up', 'return', 'parked',
+] as const;
+export type PreloaderEvent = (typeof PRELOADER_EVENTS)[number];
+
+/**
+ * Фон (R25). procedural — WebGL-сцена неба (src/scene), до её загрузки — постер poster;
+ * image — фото (src) с автором и лицензией. Сцена читает mode.
+ */
+const backgroundSchema = z.discriminatedUnion('mode', [
+  z.strictObject({
+    mode: z.literal('procedural'),
+    /** Статичный кадр сцены (CPU-рендер при сборке); если файла нет — градиент неба */
+    poster: sitePath,
+    /** Подпись на странице «Авторы и лицензии» */
+    note: localized,
+  }),
+  z.strictObject({
+    mode: z.literal('image'),
+    src: sitePath,
+    author: text,
+    owner: text,
+    title: text,
+    license: localized,
+  }),
+], { error: 'mode: допустимые значения: procedural | image' });
+
+export const siteSchema = z.strictObject({
+  name: localized,
+  role: localized,
+  meta: z.strictObject({ home: pageMeta, projects: pageMeta, credits: pageMeta }),
+  contacts: z.strictObject({
+    email: z.strictObject({ value: z.email().nullable(), todo: z.string() }),
+    telegram: z.strictObject({ value: httpsUrl.nullable(), todo: z.string() }),
+  }),
+  links: z.strictObject({ github: httpsUrl, gitflic: httpsUrl }),
+  background: backgroundSchema,
+  sections: z.array(sectionSchema).superRefine((sections, ctx) => {
+    const seen = new Set<string>();
+    for (const s of sections) {
+      if (seen.has(s.id)) ctx.addIssue({ code: 'custom', message: `секция «${s.id}» указана дважды` });
+      seen.add(s.id);
+    }
+    for (const id of SECTION_IDS) {
+      if (!seen.has(id)) ctx.addIssue({ code: 'custom', message: `нет секции «${id}»` });
+    }
+  }),
+  ui: z.strictObject(Object.fromEntries(UI_KEYS.map((k) => [k, localized])) as Record<UiKey, typeof localized>),
+  credits: z.array(
+    z.strictObject({ item: localized, author: text, license: localized, url: httpsUrl.nullable() }),
+  ),
+  ogImage: sitePath.nullable(),
+  preloader: z.strictObject({
+    lines: z.partialRecord(z.enum(PRELOADER_EVENTS), text),
+  }),
+});
+
+// ---------- drone.config.json ----------
+
+const calloutSchema = z
+  .strictObject({
+    label: localized,
+    value: localized.nullable(),
+    anchor: z.union([text, vec3], { error: 'имя узла модели (строка) или координаты [x, y, z]' }),
+    source: z.union([httpsUrl, text]).nullable(),
+  })
+  .superRefine((c, ctx) => {
+    if (c.value !== null && c.source === null) {
+      ctx.addIssue({ code: 'custom', path: ['source'], message: 'обязателен, если указано value' });
+    }
+  });
+
+export const droneConfigSchema = z.strictObject({
+  temporary: z.boolean(),
+  model: z.strictObject({
+    src: sitePath,
+    scale: z.union([z.number().positive(), vec3], { error: 'число или [x, y, z]' }),
+    rotation: vec3,
+    position: vec3,
+    credit: z
+      .strictObject({ author: text, license: text, url: httpsUrl.nullable() })
+      .nullable()
+      .optional(),
+  }),
+  sections: z.array(
+    z.strictObject({
+      id: text,
+      side: z.enum(['left', 'right', 'center']),
+      position: vec3,
+      rotation: vec3,
+      cameraOffset: vec3,
+    }),
+  ),
+  callouts: z.array(calloutSchema).max(6),
+});
+
+export type Localized = z.infer<typeof localized>;
+export type Link = z.infer<typeof linkSchema>;
+export type ProjectData = z.infer<typeof projectSchema>;
+export type Site = z.infer<typeof siteSchema>;
+export type DroneConfig = z.infer<typeof droneConfigSchema>;
+export type Background = z.infer<typeof backgroundSchema>;
+export type Section = z.infer<typeof sectionSchema>;

@@ -1,0 +1,170 @@
+/**
+ * Проход неба: шейдер рисуется в цель пониженного разрешения (дёшево: облака мягкие) и
+ * растягивается на экран билинейно. Плюс сцена окружения для PMREM (свет и отражения дрона).
+ */
+import {
+  BackSide,
+  BufferAttribute,
+  BufferGeometry,
+  DataTexture,
+  GLSL3,
+  LinearFilter,
+  Mesh,
+  NoColorSpace,
+  OrthographicCamera,
+  RawShaderMaterial,
+  RedFormat,
+  RepeatWrapping,
+  Scene,
+  SphereGeometry,
+  UnsignedByteType,
+  Vector2,
+  Vector3,
+  WebGLRenderTarget,
+  type WebGLRenderer,
+  type IUniform,
+} from 'three';
+import { makeNoise, NOISE_SIZE } from '../sky/noise.ts';
+import { BLIT_FRAG, ENV_FRAG, ENV_VERT, SKY_FRAG, SKY_VERT, skyDefines } from '../sky/sky-shader.ts';
+import type { SkyUniforms } from '../sky/sky-model.ts';
+
+type U = Record<string, IUniform>;
+
+function colorUniforms(): U {
+  const v = () => ({ value: new Vector3() });
+  return {
+    uZenith: v(), uSky: v(), uHorizon: v(), uHorizonSun: v(), uSunGlow: v(), uSunDisc: v(),
+    uCloudLit: v(), uCloudShade: v(), uCloudDeep: v(), uSunDir: v(),
+    uSunIntensity: { value: 1 }, uCover: { value: 0.5 }, uCirrus: { value: 0.5 }, uStars: { value: 0 },
+  };
+}
+
+function applyUniforms(u: U, s: SkyUniforms): void {
+  const set = (k: string, c: [number, number, number]) => (u[k]!.value as Vector3).set(c[0], c[1], c[2]);
+  set('uZenith', s.zenith); set('uSky', s.sky); set('uHorizon', s.horizon); set('uHorizonSun', s.horizonSun);
+  set('uSunGlow', s.sunGlow); set('uSunDisc', s.sunDisc); set('uCloudLit', s.cloudLit); set('uCloudShade', s.cloudShade);
+  set('uCloudDeep', s.cloudDeep); set('uSunDir', s.sunDir);
+  u.uSunIntensity!.value = s.sunIntensity; u.uCover!.value = s.cover; u.uCirrus!.value = s.cirrus; u.uStars!.value = s.stars;
+}
+
+export class SkyPass {
+  readonly noise: DataTexture;
+  private rt: WebGLRenderTarget;
+  private readonly skyMat: RawShaderMaterial;
+  private readonly blitMat: RawShaderMaterial;
+  private readonly quad: Mesh;
+  private readonly scene = new Scene();
+  private readonly cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly envScene = new Scene();
+  private readonly envMat: RawShaderMaterial;
+  readonly flow = new Vector2();
+  /** доля разрешения холста для неба */
+  scale = 0.5;
+
+  constructor() {
+    this.noise = new DataTexture(makeNoise(), NOISE_SIZE, NOISE_SIZE, RedFormat, UnsignedByteType);
+    this.noise.wrapS = this.noise.wrapT = RepeatWrapping;
+    this.noise.minFilter = this.noise.magFilter = LinearFilter;
+    this.noise.generateMipmaps = false;
+    this.noise.colorSpace = NoColorSpace;
+    this.noise.needsUpdate = true;
+
+    const tri = new BufferGeometry();
+    tri.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    const defines = skyDefines();
+    this.skyMat = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: SKY_VERT,
+      fragmentShader: `${defines}\n${SKY_FRAG}`,
+      uniforms: {
+        ...colorUniforms(),
+        uNoise: { value: this.noise },
+        uRight: { value: new Vector3(1, 0, 0) },
+        uUp: { value: new Vector3(0, 1, 0) },
+        uFwd: { value: new Vector3(0, 0, -1) },
+        uTan: { value: new Vector2(0.5, 0.31) },
+        uFlow: { value: this.flow },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.blitMat = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: SKY_VERT,
+      fragmentShader: BLIT_FRAG,
+      uniforms: { uTex: { value: null } },
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.quad = new Mesh(tri, this.skyMat);
+    this.quad.frustumCulled = false;
+    this.scene.add(this.quad);
+    this.rt = new WebGLRenderTarget(4, 4, { depthBuffer: false, type: UnsignedByteType, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.rt.texture.colorSpace = NoColorSpace;
+    this.rt.texture.generateMipmaps = false;
+
+    this.envMat = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: ENV_VERT,
+      fragmentShader: `${defines}\n${ENV_FRAG}`,
+      uniforms: { ...colorUniforms(), uNoise: { value: this.noise } },
+      side: BackSide,
+      depthWrite: false,
+    });
+    const dome = new Mesh(new SphereGeometry(10, 48, 24), this.envMat);
+    this.envScene.add(dome);
+  }
+
+  /** Все программы — для проверки компиляции заранее. */
+  get materials(): RawShaderMaterial[] {
+    return [this.skyMat, this.blitMat, this.envMat];
+  }
+
+  setSize(canvasW: number, canvasH: number): void {
+    const maxW = 960;
+    let w = Math.max(2, Math.round(canvasW * this.scale));
+    let h = Math.max(2, Math.round(canvasH * this.scale));
+    if (w > maxW) {
+      h = Math.round((h * maxW) / w);
+      w = maxW;
+    }
+    this.rt.setSize(w, h);
+  }
+
+  get size(): { w: number; h: number } {
+    return { w: this.rt.width, h: this.rt.height };
+  }
+
+  setSky(s: SkyUniforms): void {
+    applyUniforms(this.skyMat.uniforms, s);
+    applyUniforms(this.envMat.uniforms, s);
+  }
+
+  /** Базис лучей: камера сцены, наклонённая вверх (горизонт ниже центра кадра). */
+  setBasis(right: Vector3, up: Vector3, fwd: Vector3, tanX: number, tanY: number): void {
+    const u = this.skyMat.uniforms;
+    (u.uRight!.value as Vector3).copy(right);
+    (u.uUp!.value as Vector3).copy(up);
+    (u.uFwd!.value as Vector3).copy(fwd);
+    (u.uTan!.value as Vector2).set(tanX, tanY);
+  }
+
+  render(renderer: WebGLRenderer): void {
+    this.quad.material = this.skyMat;
+    renderer.setRenderTarget(this.rt);
+    renderer.render(this.scene, this.cam);
+    renderer.setRenderTarget(null);
+    this.blitMat.uniforms.uTex!.value = this.rt.texture;
+    this.quad.material = this.blitMat;
+    renderer.render(this.scene, this.cam);
+  }
+
+  dispose(): void {
+    this.rt.dispose();
+    this.noise.dispose();
+    this.skyMat.dispose();
+    this.blitMat.dispose();
+    this.envMat.dispose();
+    this.quad.geometry.dispose();
+  }
+}

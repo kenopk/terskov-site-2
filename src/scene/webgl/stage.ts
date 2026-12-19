@@ -1,0 +1,198 @@
+/**
+ * WebGL-сцена: рендерер, камера, свет под небо, PMREM-окружение, проход неба, дрон.
+ * Ошибки компиляции шейдеров и потеря контекста → onFail (контроллер переводит страницу в запасной режим).
+ */
+import {
+  ACESFilmicToneMapping,
+  Color,
+  DirectionalLight,
+  HemisphereLight,
+  PerspectiveCamera,
+  PMREMGenerator,
+  Quaternion,
+  Scene,
+  SRGBColorSpace,
+  Vector3,
+  WebGLRenderer,
+  type WebGLRenderTarget,
+} from 'three';
+import { SkyPass } from './sky-pass.ts';
+import { DroneRig } from './drone.ts';
+import type { SkyUniforms } from '../sky/sky-model.ts';
+import { SKY_GEOMETRY } from '../sky/presets.ts';
+
+export interface StageOpts {
+  host: HTMLElement;
+  dprMax: number;
+  vfovDeg: number;
+  /** false — фон страницы фото (background.mode: image): холст прозрачный, неба нет, только дрон */
+  skyEnabled: boolean;
+  onFail(reason: string): void;
+}
+
+const X = new Vector3(1, 0, 0);
+
+export class Stage {
+  readonly renderer: WebGLRenderer;
+  readonly canvas: HTMLCanvasElement;
+  readonly camera: PerspectiveCamera;
+  readonly scene = new Scene();
+  readonly sky = new SkyPass();
+  readonly drone = new DroneRig();
+  private readonly sun = new DirectionalLight(0xffffff, 2.5);
+  private readonly fill = new DirectionalLight(0xffffff, 0.6);
+  private readonly hemi = new HemisphereLight(0xffffff, 0xffffff, 0.6);
+  private readonly pmrem: PMREMGenerator;
+  private env: WebGLRenderTarget | null = null;
+  private envKey = '';
+  private envAt = -Infinity;
+  private failed = false;
+  private readonly onFail: (r: string) => void;
+  private readonly skyEnabled: boolean;
+  dpr: number;
+  readonly dprMax: number;
+  width = 1;
+  height = 1;
+
+  constructor(o: StageOpts) {
+    this.onFail = o.onFail;
+    this.skyEnabled = o.skyEnabled;
+    this.canvas = document.createElement('canvas');
+    this.canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(this.canvas.style, { display: 'block', width: '100%', height: '100%', opacity: '0', transition: 'opacity 0.6s cubic-bezier(0.3, 0.1, 0.35, 1)' });
+    // WebGLRenderer в three r163+ требует WebGL2; без него конструктор бросает исключение → запасной режим
+    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: !o.skyEnabled, premultipliedAlpha: true, powerPreference: 'high-performance', stencil: false });
+    this.renderer.debug.onShaderError = (_gl, _program, vs, fs) => {
+      const log = (s: WebGLShader) => _gl.getShaderInfoLog(s) ?? '';
+      this.fail(`shader: ${log(vs)} ${log(fs)}`.trim());
+    };
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.autoClear = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.fail('context lost');
+    });
+    this.dprMax = o.dprMax;
+    this.dpr = Math.min(window.devicePixelRatio || 1, o.dprMax);
+    o.host.appendChild(this.canvas);
+
+    this.camera = new PerspectiveCamera(o.vfovDeg, 1, 0.05, 200);
+    this.camera.position.set(0, 0, 5);
+    this.pmrem = new PMREMGenerator(this.renderer);
+    this.scene.add(this.drone.root, this.sun, this.sun.target, this.fill, this.fill.target, this.hemi);
+    this.drone.root.visible = false;
+  }
+
+  get isFailed(): boolean {
+    return this.failed;
+  }
+
+  fail(reason: string): void {
+    if (this.failed) return;
+    this.failed = true;
+    console.warn('scene: WebGL недоступен или ошибка шейдера — запасной режим.', reason);
+    this.onFail(reason);
+  }
+
+  /** Скомпилировать все программы заранее: ошибка — сразу, а не посреди подлёта. */
+  precompile(): void {
+    try {
+      this.renderer.compile(this.scene, this.camera);
+      if (this.skyEnabled) this.sky.render(this.renderer);
+      if (this.lastSky) this.updateEnv(this.lastSky, 0, true);
+    } catch (e) {
+      this.fail(String(e));
+    }
+  }
+
+  resize(w: number, h: number, dpr = this.dpr): void {
+    this.width = Math.max(1, w);
+    this.height = Math.max(1, h);
+    this.dpr = dpr;
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width, this.height, false);
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+    this.sky.scale = dpr > 1.25 ? 0.4 : 0.5;
+    this.sky.setSize(this.width * dpr, this.height * dpr);
+  }
+
+  private lastSky: SkyUniforms | null = null;
+
+  /** Небо и свет на дрон по текущему пресету. */
+  setSky(s: SkyUniforms, now: number): void {
+    this.lastSky = s;
+    this.sky.setSky(s);
+    const dir = new Vector3(s.sunDir[0], s.sunDir[1], s.sunDir[2]);
+    // солнце низко: свет на дрон держим не ниже 12° (иначе низ корпуса «проваливается»)
+    const lightDir = dir.clone();
+    lightDir.y = Math.max(lightDir.y, 0.21);
+    this.sun.position.copy(lightDir.normalize().multiplyScalar(10));
+    const warm = new Color().setRGB(s.sunDisc[0], s.sunDisc[1], s.sunDisc[2]).lerp(new Color().setRGB(s.sunGlow[0], s.sunGlow[1], s.sunGlow[2]), 0.35);
+    this.sun.color.copy(warm);
+    this.sun.intensity = s.droneSun;
+    // заполняющий спереди-слева со стороны зрителя: читается форма корпуса при контровом солнце
+    this.fill.position.set(-4, 3, 8);
+    this.fill.color.setRGB(s.sky[0], s.sky[1], s.sky[2]).lerp(new Color(1, 1, 1), 0.6);
+    this.fill.intensity = 0.9 * s.droneAmbient;
+    this.hemi.color.setRGB(s.sky[0], s.sky[1], s.sky[2]);
+    // рефлекс от моря облаков снизу
+    this.hemi.groundColor.setRGB(s.cloudLit[0], s.cloudLit[1], s.cloudLit[2]);
+    this.hemi.intensity = 0.55 * s.droneAmbient;
+    this.scene.environmentIntensity = 0.75 * s.droneAmbient;
+    this.updateEnv(s, now, false);
+  }
+
+  /** PMREM из сцены окружения; пересобирается, когда небо заметно изменилось (не чаще раза в 0,4 с). */
+  private updateEnv(s: SkyUniforms, now: number, force: boolean): void {
+    const key = [s.sky, s.horizon, s.cloudLit, s.sunGlow].map((c) => c.map((x) => Math.round(x * 40)).join(',')).join('|') + `|${Math.round(s.sunDir[1] * 40)}`;
+    if (!force && (key === this.envKey || now - this.envAt < 0.4)) return;
+    this.envKey = key;
+    this.envAt = now;
+    const rt = this.pmrem.fromScene(this.sky.envScene, 0.02, 0.1, 100);
+    this.env?.dispose();
+    this.env = rt;
+    this.scene.environment = rt.texture;
+  }
+
+  /** Базис лучей неба из ориентации камеры (наклон вверх, горизонт ниже центра). */
+  updateSkyBasis(extraPitchDeg = 0): void {
+    const q = this.camera.quaternion.clone().multiply(new Quaternion().setFromAxisAngle(X, ((SKY_GEOMETRY.pitchUpDeg + extraPitchDeg) * Math.PI) / 180));
+    const right = new Vector3(1, 0, 0).applyQuaternion(q);
+    const up = new Vector3(0, 1, 0).applyQuaternion(q);
+    const fwd = new Vector3(0, 0, -1).applyQuaternion(q);
+    const tanY = Math.tan((this.camera.fov * Math.PI) / 360);
+    this.sky.setBasis(right, up, fwd, tanY * this.camera.aspect, tanY);
+  }
+
+  render(): void {
+    if (this.failed) return;
+    try {
+      if (this.skyEnabled) {
+        this.sky.render(this.renderer);
+        this.renderer.clearDepth();
+      } else this.renderer.clear(true, true, false);
+      this.renderer.render(this.scene, this.camera);
+    } catch (e) {
+      this.fail(String(e));
+    }
+  }
+
+  /** Экранные координаты (px CSS) мировой точки. */
+  project(p: Vector3, out: { x: number; y: number }): { x: number; y: number } {
+    const v = p.clone().project(this.camera);
+    out.x = (v.x * 0.5 + 0.5) * this.width;
+    out.y = (-v.y * 0.5 + 0.5) * this.height;
+    return out;
+  }
+
+  destroy(): void {
+    this.env?.dispose();
+    this.pmrem.dispose();
+    this.sky.dispose();
+    this.renderer.dispose();
+    this.canvas.remove();
+  }
+}

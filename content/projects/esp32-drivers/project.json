@@ -1,0 +1,52 @@
+{
+  "title": {
+    "ru": "Драйверы и примеры для ESP32",
+    "en": "ESP32 drivers and examples"
+  },
+  "summary": {
+    "ru": "Четыре репозитория на ESP-IDF: кнопка, датчик, дисплей и SD-карта.",
+    "en": "Four ESP-IDF repositories: a button, a sensor, a display and an SD card."
+  },
+  "year": null,
+  "status": "in-progress",
+  "tags": [
+    "ESP32",
+    "ESP-IDF"
+  ],
+  "links": [
+    {
+      "label": {
+        "ru": "Кнопка",
+        "en": "Button"
+      },
+      "url": "https://github.com/kenopk/ESP-idf_button",
+      "kind": "repo"
+    },
+    {
+      "label": {
+        "ru": "Датчик",
+        "en": "Sensor"
+      },
+      "url": "https://github.com/kenopk/ESP-IDF_dht11",
+      "kind": "repo"
+    },
+    {
+      "label": {
+        "ru": "Дисплей",
+        "en": "Display"
+      },
+      "url": "https://github.com/kenopk/SSD1306_display",
+      "kind": "repo"
+    },
+    {
+      "label": {
+        "ru": "SD-карта",
+        "en": "SD card"
+      },
+      "url": "https://github.com/kenopk/sd_card_reader",
+      "kind": "repo"
+    }
+  ],
+  "order": 40,
+  "featured": true
+}

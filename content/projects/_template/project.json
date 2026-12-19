@@ -1,0 +1,19 @@
+{
+  "title": {
+    "ru": "[ТЕКСТ]",
+    "en": "[ТЕКСТ]"
+  },
+  "summary": {
+    "ru": "[ТЕКСТ]",
+    "en": "[ТЕКСТ]"
+  },
+  "year": null,
+  "status": "idea",
+  "tags": [],
+  "links": [],
+  "order": 999,
+  "featured": false,
+  "todo": [
+    "заполнить title, summary (до 160 символов), year, tags, links; order — место в списке"
+  ]
+}

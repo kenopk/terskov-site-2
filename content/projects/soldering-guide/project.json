@@ -1,0 +1,21 @@
+{
+  "title": {
+    "ru": "Методичка и лабораторная работа по пайке на основе IPC-A-610D",
+    "en": "Soldering guide and lab work based on IPC-A-610D"
+  },
+  "summary": {
+    "ru": "Учебные материалы по пайке для студентов на основе стандарта IPC-A-610D.",
+    "en": "Soldering course materials for students, based on the IPC-A-610D standard."
+  },
+  "year": null,
+  "status": "in-progress",
+  "tags": [
+    "IPC-A-610D"
+  ],
+  "links": [],
+  "order": 70,
+  "featured": false,
+  "todo": [
+    "репозитория нет — строка не кликабельна, метка «репозиторий скоро»"
+  ]
+}

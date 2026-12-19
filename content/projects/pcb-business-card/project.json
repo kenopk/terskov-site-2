@@ -1,0 +1,19 @@
+{
+  "title": {
+    "ru": "Плата-визитка программиста",
+    "en": "Programmer's PCB business card"
+  },
+  "summary": {
+    "ru": "Визитная карточка в виде печатной платы.",
+    "en": "A business card made as a printed circuit board."
+  },
+  "year": null,
+  "status": "in-progress",
+  "tags": [],
+  "links": [],
+  "order": 90,
+  "featured": false,
+  "todo": [
+    "репозитория нет — строка не кликабельна, метка «репозиторий скоро»"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "title": {
+    "ru": "Драйвер IMU для ESP32",
+    "en": "IMU driver for ESP32"
+  },
+  "summary": {
+    "ru": "Драйвер инерциального измерительного модуля (IMU) для ESP32.",
+    "en": "A driver for an inertial measurement unit (IMU) on ESP32."
+  },
+  "year": null,
+  "status": "in-progress",
+  "tags": [
+    "ESP32"
+  ],
+  "links": [],
+  "order": 80,
+  "featured": false,
+  "todo": [
+    "репозитория нет — строка не кликабельна, метка «репозиторий скоро»"
+  ]
+}

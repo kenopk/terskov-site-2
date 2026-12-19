@@ -1,0 +1,209 @@
+{
+  "temporary": true,
+  "model": {
+    "src": "assets/models/drone.glb",
+    "scale": 1,
+    "rotation": [
+      0,
+      0,
+      0
+    ],
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "credit": null
+  },
+  "sections": [
+    {
+      "id": "hero",
+      "side": "center",
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "rotation": [
+        0,
+        20,
+        0
+      ],
+      "cameraOffset": [
+        0,
+        0,
+        5
+      ]
+    },
+    {
+      "id": "fact70",
+      "side": "right",
+      "position": [
+        1.51,
+        0.25,
+        0
+      ],
+      "rotation": [
+        0,
+        -35,
+        0
+      ],
+      "cameraOffset": [
+        0,
+        0,
+        5
+      ]
+    },
+    {
+      "id": "projects",
+      "side": "right",
+      "position": [
+        3.79,
+        2.18,
+        -4.9
+      ],
+      "rotation": [
+        4,
+        -60,
+        0
+      ],
+      "cameraOffset": [
+        0,
+        0,
+        5
+      ]
+    },
+    {
+      "id": "skills",
+      "side": "left",
+      "position": [
+        -1.51,
+        0.32,
+        0
+      ],
+      "rotation": [
+        0,
+        60,
+        0
+      ],
+      "cameraOffset": [
+        0,
+        0,
+        5
+      ]
+    },
+    {
+      "id": "experience",
+      "side": "right",
+      "position": [
+        1.66,
+        0.07,
+        -0.5
+      ],
+      "rotation": [
+        8,
+        -50,
+        0
+      ],
+      "cameraOffset": [
+        0,
+        0,
+        5
+      ]
+    },
+    {
+      "id": "education",
+      "side": "left",
+      "position": [
+        -1.66,
+        0.49,
+        -0.5
+      ],
+      "rotation": [
+        0,
+        30,
+        0
+      ],
+      "cameraOffset": [
+        0,
+        0,
+        5
+      ]
+    },
+    {
+      "id": "contacts",
+      "side": "center",
+      "position": [
+        0,
+        -0.98,
+        -2.08
+      ],
+      "rotation": [
+        0,
+        10,
+        0
+      ],
+      "cameraOffset": [
+        0,
+        0,
+        5
+      ]
+    }
+  ],
+  "callouts": [
+    {
+      "label": {
+        "ru": "Камера на подвесе",
+        "en": "Gimbal camera"
+      },
+      "value": null,
+      "anchor": "anchor_camera",
+      "source": null
+    },
+    {
+      "label": {
+        "ru": "Крыло",
+        "en": "Wing"
+      },
+      "value": null,
+      "anchor": "anchor_wing",
+      "source": null
+    },
+    {
+      "label": {
+        "ru": "Подъёмные моторы",
+        "en": "Lift motors"
+      },
+      "value": null,
+      "anchor": "anchor_lift_motor",
+      "source": null
+    },
+    {
+      "label": {
+        "ru": "Толкающий винт",
+        "en": "Pusher prop"
+      },
+      "value": null,
+      "anchor": "anchor_pusher",
+      "source": null
+    },
+    {
+      "label": {
+        "ru": "Антенна ГНСС",
+        "en": "GNSS antenna"
+      },
+      "value": null,
+      "anchor": "anchor_gnss",
+      "source": null
+    },
+    {
+      "label": {
+        "ru": "Проводка",
+        "en": "Wiring"
+      },
+      "value": null,
+      "anchor": "anchor_wiring",
+      "source": null
+    }
+  ]
+}

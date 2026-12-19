@@ -1,0 +1,76 @@
+/**
+ * Плоский словарь «ключ → строка» для каждого языка. Пререндер берёт тексты
+ * отсюда, клиент получает тот же словарь (встроенный JSON) и подменяет тексты
+ * по атрибутам data-i18n без перезагрузки.
+ */
+import type { Content } from '../content/content.ts';
+import { LANGS, type Lang, type Localized, STATUSES, UI_KEYS } from '../content/schema.ts';
+
+export type Dict = Record<string, string>;
+export type Dictionaries = Record<Lang, Dict>;
+
+const STATUS_UI = { idea: 'statusIdea', 'in-progress': 'statusInProgress', done: 'statusDone' } as const;
+
+export function buildDictionaries({ site, drone, projects }: Content): Dictionaries {
+  const out = {} as Dictionaries;
+  for (const lang of LANGS) {
+    const d: Dict = {};
+    const put = (key: string, v: Localized) => { d[key] = v[lang]; };
+
+    put('site.name', site.name);
+    put('site.role', site.role);
+    for (const [route, m] of Object.entries(site.meta)) {
+      put(`meta.${route}.title`, m.title);
+      put(`meta.${route}.description`, m.description);
+    }
+    for (const k of UI_KEYS) put(`ui.${k}`, site.ui[k]);
+    for (const s of STATUSES) put(`status.${s}`, site.ui[STATUS_UI[s]]);
+    for (const s of site.sections) {
+      const k = `section.${s.id}`;
+      put(`${k}.title`, s.title);
+      s.body.forEach((b, i) => put(`${k}.body.${i}`, b));
+      s.items.forEach((b, i) => put(`${k}.items.${i}`, b));
+      if (s.org) put(`${k}.org`, s.org);
+      s.groups.forEach((g, i) => { put(`${k}.groups.${i}.label`, g.label); put(`${k}.groups.${i}.value`, g.value); });
+      s.entries.forEach((e, i) => {
+        put(`${k}.entries.${i}.title`, e.title);
+        if (e.period) put(`${k}.entries.${i}.period`, e.period);
+        e.items.forEach((it, j) => put(`${k}.entries.${i}.items.${j}`, it));
+      });
+      s.anchors.forEach((a, i) => {
+        put(`${k}.anchors.${i}.label`, a.label);
+        d[`${k}.anchors.${i}.aria`] = site.ui.factAnchorAria[lang].replace('{name}', a.label[lang]);
+      });
+    }
+    const bg = site.background;
+    put('bg.license', bg.mode === 'procedural' ? bg.note : bg.license);
+    site.credits.forEach((c, i) => {
+      put(`credits.${i}.item`, c.item);
+      put(`credits.${i}.license`, c.license);
+    });
+    drone.callouts.forEach((c, i) => {
+      put(`callout.${i}.label`, c.label);
+      if (c.value) put(`callout.${i}.value`, c.value);
+    });
+    for (const p of projects) {
+      put(`project.${p.slug}.title`, p.title);
+      put(`project.${p.slug}.summary`, p.summary);
+      p.links.forEach((l, i) => put(`project.${p.slug}.link.${i}`, l.label));
+      d[`project.${p.slug}.reposCount`] = site.ui.reposCount[lang].replace('{n}', String(p.links.length));
+    }
+    // Значение выноски: своё или «[УТОЧНИТЬ]» / «[TBC]» по языку (Ф5)
+    drone.callouts.forEach((c, i) => { if (!c.value) d[`callout.${i}.value`] = site.ui.calloutPending[lang]; });
+    d['ui.copyright'] = site.ui.copyright[lang].replace('{year}', String(new Date().getFullYear()));
+    out[lang] = d;
+  }
+  return out;
+}
+
+/** Достаёт строку; отсутствие ключа — ошибка разработчика, падаем сразу. */
+export function translator(dict: Dict) {
+  return (key: string): string => {
+    const v = dict[key];
+    if (v === undefined) throw new Error(`i18n: нет ключа «${key}»`);
+    return v;
+  };
+}

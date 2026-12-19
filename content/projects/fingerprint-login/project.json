@@ -1,0 +1,28 @@
+{
+  "title": {
+    "ru": "Вход по отпечатку пальца",
+    "en": "Fingerprint login"
+  },
+  "summary": {
+    "ru": "Код на C для модуля отпечатков пальцев, подключённого к ESP32 по UART.",
+    "en": "C code for a fingerprint module connected to an ESP32 over UART."
+  },
+  "year": null,
+  "status": "in-progress",
+  "tags": [
+    "ESP32",
+    "ESP-IDF"
+  ],
+  "links": [
+    {
+      "label": {
+        "ru": "fingerprint_module_C1B92150",
+        "en": "fingerprint_module_C1B92150"
+      },
+      "url": "https://github.com/kenopk/fingerprint_module_C1B92150",
+      "kind": "repo"
+    }
+  ],
+  "order": 10,
+  "featured": true
+}

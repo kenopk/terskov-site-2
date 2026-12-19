@@ -1,0 +1,21 @@
+{
+  "title": {
+    "ru": "Полётный контроллер на основе схемотехники Pixhawk",
+    "en": "Flight controller based on Pixhawk schematics"
+  },
+  "summary": {
+    "ru": "Своя плата полётного контроллера для дронов. За основу взята схемотехника Pixhawk.",
+    "en": "My own flight controller board for drones, based on Pixhawk schematics."
+  },
+  "year": null,
+  "status": "in-progress",
+  "tags": [
+    "Pixhawk"
+  ],
+  "links": [],
+  "order": 50,
+  "featured": true,
+  "todo": [
+    "репозитория нет — строка не кликабельна, метка «репозиторий скоро»"
+  ]
+}
