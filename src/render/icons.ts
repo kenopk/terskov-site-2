@@ -12,3 +12,9 @@ export type ArrowName = keyof typeof PATHS;
 
 export const arrow = (name: ArrowName, cls = '') =>
   `<svg class="arrow arrow--${name}${cls ? ` ${cls}` : ''}" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="${PATHS[name]}"/></svg>`;
+
+/** Значки управления движением (R31): пауза ❚❚ и пуск ▶ — заливка currentColor, 1em. */
+export const motionIcon = (name: 'pause' | 'play') =>
+  `<svg class="motion-icon motion-icon--${name}" viewBox="0 0 12 12" aria-hidden="true" focusable="false">${
+    name === 'pause' ? '<rect x="2.5" y="2" width="2.4" height="8"/><rect x="7.1" y="2" width="2.4" height="8"/>' : '<path d="M3 1.8v8.4L10 6z"/>'
+  }</svg>`;

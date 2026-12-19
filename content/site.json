@@ -489,6 +489,18 @@
     "creditsModelText": {
       "ru": "Модель временная: её построили для этого сайта, позже её заменит дрон владельца.",
       "en": "Temporary model built for this site. It will later be replaced with the owner's drone."
+    },
+    "repo": {
+      "ru": "Репозиторий",
+      "en": "Repository"
+    },
+    "motionEnable": {
+      "ru": "Включить анимацию",
+      "en": "Turn on animation"
+    },
+    "motionPause": {
+      "ru": "Пауза анимации",
+      "en": "Pause animation"
     }
   },
   "credits": [

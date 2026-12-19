@@ -235,13 +235,36 @@ void main() {
 }
 `;
 
-/** Растяжка низкого разрешения неба на экран (sRGB как есть). */
+/**
+ * Растяжка низкого разрешения неба на экран (sRGB как есть). В витрине проектов — лёгкое размытие
+ * (9 выборок в радиусе uBlur текселей цели неба) и затемнение к ультрамарину с виньеткой (uDim 0…1):
+ * модель читается контрастнее, палитра та же.
+ */
 export const BLIT_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D uTex;
+uniform vec2 uTexel;
+uniform float uBlur;
+uniform float uDim;
 in vec2 vNdc;
 out vec4 fragColor;
 void main() {
-  fragColor = vec4(texture(uTex, vNdc * 0.5 + 0.5).rgb, 1.0);
+  vec2 uv = vNdc * 0.5 + 0.5;
+  vec3 c = texture(uTex, uv).rgb;
+  if (uBlur > 0.01) {
+    vec2 d = uTexel * uBlur;
+    vec3 acc = c * 0.25;
+    acc += (texture(uTex, uv + vec2(d.x, 0.0)).rgb + texture(uTex, uv - vec2(d.x, 0.0)).rgb
+          + texture(uTex, uv + vec2(0.0, d.y)).rgb + texture(uTex, uv - vec2(0.0, d.y)).rgb) * 0.125;
+    acc += (texture(uTex, uv + d).rgb + texture(uTex, uv - d).rgb
+          + texture(uTex, uv + vec2(d.x, -d.y)).rgb + texture(uTex, uv + vec2(-d.x, d.y)).rgb) * 0.0625;
+    c = acc;
+  }
+  if (uDim > 0.001) {
+    float v = smoothstep(0.35, 1.45, length(vNdc * vec2(1.0, 0.8)));
+    vec3 deep = c * vec3(0.52, 0.58, 0.78);
+    c = mix(c, deep, uDim * (0.55 + 0.45 * v));
+  }
+  fragColor = vec4(c, 1.0);
 }
 `;

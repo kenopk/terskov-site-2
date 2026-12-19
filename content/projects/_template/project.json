@@ -14,6 +14,11 @@
   "order": 999,
   "featured": false,
   "todo": [
-    "заполнить title, summary (до 160 символов), year, tags, links; order — место в списке"
-  ]
+    "заполнить title, summary (до 160 символов), year, tags, links; order — место в списке",
+    "model: положить model.glb (и render-hero.png, render-exploded.png) в эту папку или указать путь assets/models/…; без файла сборка предупредит; модель показывается, когда featured = true"
+  ],
+  "model": {
+    "src": "model.glb",
+    "temporary": true
+  }
 }

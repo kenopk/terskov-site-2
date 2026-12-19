@@ -16,6 +16,8 @@ export interface DroneUi {
   fallback(): void;
   /** Прелоадер передал страницу (для влёта статичного кадра) */
   handover(): void;
+  /** Снять запасной режим перед повторным запуском сцены («Включить анимацию», R31) */
+  reset(): void;
 }
 
 export function initDroneUi(reduced: boolean, t: (key: string) => string): DroneUi | null {
@@ -118,5 +120,14 @@ export function initDroneUi(reduced: boolean, t: (key: string) => string): Drone
     items, root, setMode, setState, fallback,
     attach(a) { api = a; },
     handover() { handedOver = true; intro(); },
+    reset() {
+      document.documentElement.classList.remove('no-scene');
+      if (staticOpen) toggleStatic(false);
+      fig.classList.remove('is-reduced');
+      state = 'idle';
+      fig.dataset.state = 'idle';
+      if (btn) btn.hidden = true;
+      setMode('hidden');
+    },
   };
 }

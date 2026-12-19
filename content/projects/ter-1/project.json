@@ -15,5 +15,9 @@
   "featured": true,
   "todo": [
     "репозитория нет — строка не кликабельна, метка «репозиторий скоро»"
-  ]
+  ],
+  "model": {
+    "src": "assets/models/projects/ter-1/model.glb",
+    "temporary": true
+  }
 }

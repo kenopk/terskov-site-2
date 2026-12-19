@@ -8,6 +8,8 @@ export interface DebugInfo {
   speed: number;
   dpr: number;
   sky: string;
+  /** доп. строка (витрина) */
+  extra?: string;
 }
 
 export class DebugOverlay {
@@ -40,7 +42,8 @@ export class DebugOverlay {
       `фаза ${d.phase}  wP ${d.wP.toFixed(2)}  v ${d.speed.toFixed(2)} ед./с`,
       `секция ${d.section}`,
       `dpr ${d.dpr}  небо ${d.sky}`,
-    ].join('\n');
+      d.extra ?? '',
+    ].filter(Boolean).join('\n');
     this.acc = { n: 0, fps: 0, cpu: 0, cpuMax: 0 };
   }
 

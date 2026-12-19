@@ -20,9 +20,8 @@ import {
   ShaderMaterial,
   Vector3,
 } from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clamp } from '../core/vec.ts';
+import { loadModel } from './load-model.ts';
 
 export interface ModelConfig {
   src: string;
@@ -138,12 +137,7 @@ export class DroneRig {
   }
 
   async load(url: string, cfg: ModelConfig, accent: string, onProgress: (f: number, kb: number) => void): Promise<void> {
-    const loader = new GLTFLoader();
-    loader.setMeshoptDecoder(MeshoptDecoder);
-    const gltf = await loader.loadAsync(url, (e) => {
-      if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total, Math.round(e.loaded / 1024));
-      else onProgress(0, Math.round(e.loaded / 1024));
-    });
+    const { gltf } = await loadModel(url, onProgress);
     const model = gltf.scene;
     const s = cfg.scale;
     if (typeof s === 'number') this.holder.scale.setScalar(s);

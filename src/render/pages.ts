@@ -26,7 +26,8 @@ import { NAV_SECTIONS, SECTION_LAYOUT } from '../shared/layout.ts';
 import { ROUTES, type Route, routePath } from '../shared/routes.ts';
 import { type Dictionaries, buildDictionaries, translator } from './dictionary.ts';
 import { attrs, esc, jsonForScript } from './html.ts';
-import { arrow } from './icons.ts';
+import { arrow, motionIcon } from './icons.ts';
+import { splitPair } from '../shared/text.ts';
 
 export interface ImageRef {
   src: string;
@@ -37,6 +38,19 @@ export interface ImageRef {
   /** Вариант для портретной ориентации (телефон) */
   portrait?: string;
 }
+
+/** Модель и запасные кадры одного проекта витрины (готовит сборка: scripts/lib/project-media.ts). */
+export interface ExhibitAssets {
+  /** Путь модели от корня сайта (без base; в превью — *.gltf.json) или null — файла нет */
+  model: string | null;
+  temporary: boolean;
+  /** Запасные кадры: общий вид и разнесённый вид (WebP с размерами) */
+  hero?: ImageRef;
+  exploded?: ImageRef;
+}
+
+/** Высота секции-витрины проекта (в svh): кадр закреплён, пока секция прокручивается (≈150–200). */
+export const EXHIBIT_HEIGHT_SVH = 180;
 
 export interface RenderContext {
   content: Content;
@@ -52,6 +66,8 @@ export interface RenderContext {
     poster?: ImageRef | null;
     /** Статичные рендеры дрона для запасного режима (без сцены/WebGL, reduced motion) */
     stills?: { hero: ImageRef; close: ImageRef } | null;
+    /** Модели и кадры витрины по slug (featured-проекты с полем model) */
+    exhibits?: Record<string, ExhibitAssets>;
   };
   /** Сборка-превью для артефакта (одна страница) */
   preview?: boolean;
@@ -72,6 +88,8 @@ export interface SiteData {
   /** Строки лога прелоадера (на английском в обеих версиях — решение копирайтера) */
   preloader: Partial<Record<PreloaderEvent, string>>;
   projectsCount: number;
+  /** Витрина главной (R29): проекты по порядку секций; model — путь от корня сайта или null */
+  showcase?: Array<{ slug: string; model: string | null; temporary: boolean }>;
 }
 
 type T = (k: string) => string;
@@ -83,7 +101,7 @@ const xDefault = (config: RenderContext['config'], route: Route) =>
   route === 'home' ? config.siteUrl : absUrl(config.siteUrl, config.base, routePath('en', route, config.base));
 
 /** До первой отрисовки: класс js (прелоадер и анимации) и признак повторного захода в сессии. */
-const BOOT_SCRIPT = `(function(d){d.classList.add('js');try{if(sessionStorage.getItem('preloader.seen'))d.classList.add('repeat')}catch(e){}})(document.documentElement)`;
+const BOOT_SCRIPT = `(function(d){d.classList.add('js');try{if(sessionStorage.getItem('preloader.seen'))d.classList.add('repeat')}catch(e){}var on=false;try{on=localStorage.getItem('motion.enabled')==='1'}catch(e){}if(on)d.classList.add('motion-enabled');else if(matchMedia('(prefers-reduced-motion: reduce)').matches)d.classList.add('motion-reduced')})(document.documentElement)`;
 
 // ---------- общие части ----------
 
@@ -239,6 +257,12 @@ function siteData(c: RenderContext, dict: Dictionaries): string {
     sections: c.content.site.sections.map((s) => s.id),
     preloader: c.content.site.preloader.lines,
     projectsCount: c.content.projects.length,
+    showcase: c.route === 'home'
+      ? featuredOf(c).map((p) => {
+        const a = c.assets.exhibits?.[p.slug];
+        return { slug: p.slug, model: a?.model ?? null, temporary: a?.temporary ?? p.media?.temporary ?? true };
+      })
+      : [],
   };
   return `<script type="application/json" id="site-data">${jsonForScript(data)}</script>`;
 }
@@ -267,6 +291,19 @@ ${tx(t, 'ui.preloaderSkip', 'button', { type: 'button', class: 'preloader__skip 
 </div>`;
 }
 
+/**
+ * Управление движением (R31), только главная: «Включить анимацию» — видна, когда система просит
+ * меньше движения и сцена в статичном режиме; «Пауза анимации» — останавливает самодвижущееся
+ * (сцена, CSS-анимации), выбор запоминается. Без JS кнопки скрыты (двигаться нечему).
+ */
+function motionControls(c: RenderContext, t: T): string {
+  if (c.route !== 'home') return '';
+  return `<div class="motion-ctl" data-motion-ctl hidden>
+<button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__enable', 'data-motion-enable': true, hidden: true })}>${motionIcon('play')}${tx(t, 'ui.motionEnable')}</button>
+<button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__pause', 'data-motion-pause': true, 'aria-pressed': 'false', hidden: true })}>${motionIcon('pause')}${motionIcon('play')}${tx(t, 'ui.motionPause', 'span', { class: 'motion-ctl__label' })}</button>
+</div>`;
+}
+
 function layout(c: RenderContext, main: string): string {
   const dict = buildDictionaries(c.content);
   const t = translator(dict[c.lang]);
@@ -280,6 +317,7 @@ ${preloader(t, c)}
 <p class="visually-hidden" role="status" aria-live="polite" data-live></p>
 ${tx(t, 'ui.skipLink', 'a', { class: 'skip-link', href: '#main' })}
 ${header(c, t)}
+${motionControls(c, t)}
 <main id="main" tabindex="-1">
 ${main}
 </main>
@@ -294,7 +332,14 @@ ${siteData(c, dict)}
 
 const hostPath = (url: string) => url.replace(/^https:\/\//, '').replace(/\/$/, '');
 
-function projectRow(p: Project, t: T, level: 2 | 3, extra = false): string {
+interface RowOptions {
+  /** Префикс id строки (на главной — index-, чтобы не совпасть с секцией-витриной project-<slug>) */
+  idPrefix?: string;
+  /** Компактная строка индекса: без описания */
+  compact?: boolean;
+}
+
+function projectRow(p: Project, t: T, level: 2 | 3, { idPrefix = 'project-', compact = false }: RowOptions = {}): string {
   const k = (s: string) => `project.${p.slug}.${s}`;
   const h = `h${level}`;
   const kind = p.links.length > 1 ? 'many' : p.primaryRepo ? 'repo' : 'none';
@@ -303,7 +348,7 @@ function projectRow(p: Project, t: T, level: 2 | 3, extra = false): string {
   const meta = `<div class="project__meta">${year}${tx(t, `status.${p.status}`, 'span', { class: 'project__status' })}${
     p.tags.length ? `<span class="project__tags">${p.tags.map((g) => `<span class="project__tag">${esc(g)}</span>`).join(' ')}</span>` : ''
   }</div>`;
-  const summary = tx(t, k('summary'), 'p', { class: 'project__summary' });
+  const summary = compact ? '' : tx(t, k('summary'), 'p', { class: 'project__summary' });
   let title: string;
   let action: string;
   let after = '';
@@ -313,7 +358,7 @@ function projectRow(p: Project, t: T, level: 2 | 3, extra = false): string {
     action = `<span class="project__arrow" aria-hidden="true">${arrow('ne')}</span>`;
     after = `<p class="project__url" aria-hidden="true">${esc(hostPath(url))}</p>`;
   } else if (kind === 'many') {
-    const id = `links-${p.slug}`;
+    const id = `${idPrefix === 'project-' ? '' : idPrefix}links-${p.slug}`;
     title = `<${h} class="project__title">${tx(t, k('title'))}</${h}>`;
     action = `<button${attrs({ type: 'button', class: 'project__toggle', 'aria-expanded': 'true', 'aria-controls': id, 'data-disclosure': true, hidden: true })}>${tx(t, k('reposCount'))} ${arrow('down', 'project__chevron')}</button><span class="project__arrow" aria-hidden="true" data-no-js-arrow>${arrow('down')}</span>`;
     after = `<div class="project__drawer" data-drawer><ul${attrs({ class: 'project__links', id })}>${p.links
@@ -323,7 +368,7 @@ function projectRow(p: Project, t: T, level: 2 | 3, extra = false): string {
     title = `<${h} class="project__title">${tx(t, k('title'))}</${h}>`;
     action = tx(t, 'ui.repoSoon', 'span', { class: 'project__soon' });
   }
-  return `<li${attrs({ class: 'project', id: `project-${p.slug}`, 'data-project': p.slug, 'data-kind': kind, 'data-extra': extra || null, hidden: extra || null })}>
+  return `<li${attrs({ class: compact ? 'project project--compact' : 'project', id: `${idPrefix}${p.slug}`, 'data-project': p.slug, 'data-kind': kind })}>
 <div class="project__main">${title}${summary}${kind === 'repo' ? after : ''}</div>
 ${meta}
 <div class="project__action">${action}</div>
@@ -331,11 +376,64 @@ ${kind === 'many' ? after : ''}
 </li>`;
 }
 
-const projectList = (list: Project[], t: T, level: 2 | 3, extra: Project[] = []) =>
-  `<ul${attrs({ class: 'projects', 'aria-label': t('ui.projectsList'), 'data-i18n-attr': 'aria-label:ui.projectsList' })}>\n${[
-    ...list.map((p) => projectRow(p, t, level)),
-    ...extra.map((p) => projectRow(p, t, level, true)),
-  ].join('\n')}\n</ul>`;
+const projectList = (list: Project[], t: T, level: 2 | 3, opts: RowOptions = {}) =>
+  `<ul${attrs({ class: opts.compact ? 'projects projects--compact' : 'projects', 'aria-label': t('ui.projectsList'), 'data-i18n-attr': 'aria-label:ui.projectsList' })}>\n${
+    list.map((p) => projectRow(p, t, level, opts)).join('\n')
+  }\n</ul>`;
+
+const featuredOf = (c: RenderContext) => c.content.projects.filter((p) => p.featured);
+
+// ---------- витрина проектов (R29/R30) ----------
+
+/** Запасной кадр витрины (без WebGL, reduced motion, пока модель грузится): img с размерами — без CLS. */
+function exhibitStill(img: ImageRef | undefined, kind: 'hero' | 'exploded'): string {
+  if (!img) return '';
+  return `<img${attrs({ class: `exhibit__still exhibit__still--${kind}`, src: img.src, width: img.width, height: img.height, alt: '', loading: 'lazy', decoding: 'async', 'data-exhibit-still': kind })}>`;
+}
+
+/** Кнопки репозитория: одна ссылка — «Репозиторий ↗»; несколько — по подписи каждой; нет — «Репозиторий скоро». */
+function exhibitRepo(p: Project, t: T): string {
+  const k = (s: string) => `project.${p.slug}.${s}`;
+  const a = (url: string, label: string) =>
+    `<a${attrs({ class: 'exhibit__repo', href: url, target: '_blank', rel: 'noopener', 'data-host': hostPath(url).split('/')[0] })}>${label}${newTab(t)} ${arrow('ne')}</a>`;
+  if (p.links.length > 1) return `<ul class="exhibit__repos">${p.links.map((l, i) => `<li>${a(l.url, tx(t, k(`link.${i}`)))}</li>`).join('')}</ul>`;
+  if (p.primaryRepo) return a(p.primaryRepo.url, tx(t, 'ui.repo'));
+  return tx(t, 'ui.repoSoon', 'span', { class: 'exhibit__soon' });
+}
+
+/**
+ * Секция-витрина проекта: высокая (EXHIBIT_HEIGHT_SVH), внутри липкий кадр на экран.
+ * Кадр: сцена (data-exhibit-stage — область, где WebGL рисует модель; запасные кадры внутри) +
+ * короткая подпись на плашке + шкала прогресса. Модель крутит и разбирает сцена по ctx.showcase.
+ */
+function exhibit(c: RenderContext, t: T, p: Project, i: number): string {
+  const k = (s: string) => `project.${p.slug}.${s}`;
+  const side = i % 2 === 0 ? 'left' : 'right'; // сторона текста; модель — с другой стороны
+  const a = c.assets.exhibits?.[p.slug];
+  const temporary = a?.temporary ?? p.media?.temporary ?? false;
+  const hasModel = Boolean(p.media);
+  const stills = `${exhibitStill(a?.hero, 'hero')}${exhibitStill(a?.exploded, 'exploded')}`;
+  const tags = p.tags.length ? `<ul class="exhibit__tags">${p.tags.map((g) => `<li class="exhibit__tag">${esc(g)}</li>`).join('')}</ul>` : '';
+  const copy = `${tx(t, k('title'), 'h3', { id: `exhibit-${p.slug}-title`, class: 'exhibit__title', 'data-flow': 'words' })}
+${tx(t, k('lead'), 'p', { class: 'exhibit__lead', 'data-flow': 'lines' })}
+<div class="exhibit__meta" data-flow="item">${tx(t, `status.${p.status}`, 'span', { class: 'exhibit__status' })}${tags}</div>
+<div class="exhibit__actions" data-flow="item">${exhibitRepo(p, t)}${hasModel && temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'exhibit__temp' }) : ''}</div>`;
+  return `<article${attrs({
+    class: `exhibit exhibit--text-${side}`,
+    id: `project-${p.slug}`,
+    'aria-labelledby': `exhibit-${p.slug}-title`,
+    'data-exhibit': p.slug,
+    'data-side': side === 'left' ? '1' : '-1',
+    'data-model-state': hasModel ? (a?.model ? 'pending' : 'missing') : 'none',
+    style: `--exhibit-h:${EXHIBIT_HEIGHT_SVH}`,
+  })}>
+<div class="exhibit__frame">
+<div class="exhibit__stage" data-exhibit-stage aria-hidden="true">${stills || '<div class="exhibit__placeholder"></div>'}</div>
+<div class="exhibit__copy">${plate(side, copy, 'exhibit__plate')}</div>
+<div class="exhibit__rail" aria-hidden="true"><span class="exhibit__progress"></span></div>
+</div>
+</article>`;
+}
 
 // ---------- главная ----------
 
@@ -391,18 +489,38 @@ ${anchors}`;
   return wrapSection('fact70', body);
 }
 
+/**
+ * Проекты на главной (R29): заголовок → витрина (секция на каждый featured-проект) → компактный
+ * индекс «Все проекты» (все проекты, без описаний; на полной сборке — ещё ссылка на страницу проектов).
+ */
 function projectsSection(c: RenderContext, t: T): string {
-  const featured = c.content.projects.filter((p) => p.featured);
-  const rest = c.preview ? c.content.projects.filter((p) => !p.featured) : [];
-  const more = c.preview
-    ? (rest.length ? `<p class="projects__more"><button type="button" class="link-like" data-reveal-projects>${tx(t, 'ui.allProjects')} ${arrow('down')}</button></p>` : '')
-    : `<p class="projects__more">${routeLink(c, t, 'projects', 'ui.allProjects')}</p>`;
-  return wrapSection('projects', `${sectionTitle(t, 'projects')}\n${projectList(featured, t, 3, rest)}\n${more}`);
+  const featured = featuredOf(c);
+  const head = `<div class="showcase__head">${plate('left', sectionTitle(t, 'projects'), 'showcase__plate')}</div>`;
+  const exhibits = featured.map((p, i) => exhibit(c, t, p, i)).join('\n');
+  const indexTitle = c.preview
+    ? tx(t, 'ui.allProjects', 'h3', { id: 'projects-index-title', class: 'showcase__index-title', 'data-flow': 'words' })
+    : `<h3 id="projects-index-title" class="showcase__index-title" data-flow="words">${routeLink(c, t, 'projects', 'ui.allProjects')}</h3>`;
+  const index = `<div class="showcase__index" aria-labelledby="projects-index-title" role="region">${plate('wide', `${indexTitle}\n${projectList(c.content.projects, t, 3, { idPrefix: 'index-', compact: true })}`)}</div>`;
+  return `<section id="projects" class="section showcase" aria-labelledby="projects-title" data-section="projects" data-text="wide">
+${head}
+<div class="showcase__list">
+${exhibits}
+</div>
+${index}
+</section>`;
 }
 
 function skillsSection(c: RenderContext, t: T): string {
   const s = sectionOf(c, 'skills');
-  const rows = s.groups.map((_, i) => `<div class="skills__row" data-flow="item">${tx(t, `section.skills.groups.${i}.label`, 'dt', { class: 'caption' })}${tx(t, `section.skills.groups.${i}.value`, 'dd')}</div>`).join('');
+  // значения — короткими тегами (части исходной строки), если на обоих языках их поровну
+  const value = (g: (typeof s.groups)[number], i: number) => {
+    const parts = splitPair(g.value.ru, g.value.en);
+    const k = `section.skills.groups.${i}`;
+    return parts
+      ? `<dd><ul class="chips">${parts[c.lang].map((_, j) => tx(t, `${k}.part.${j}`, 'li', { class: 'chip' })).join('')}</ul></dd>`
+      : `<dd><ul class="chips">${tx(t, `${k}.value`, 'li', { class: 'chip' })}</ul></dd>`;
+  };
+  const rows = s.groups.map((g, i) => `<div class="skills__row" data-flow="item">${tx(t, `section.skills.groups.${i}.label`, 'dt', { class: 'caption' })}${value(g, i)}</div>`).join('');
   const items = s.items.length ? `<ul class="list">${s.items.map((_, i) => tx(t, `section.skills.items.${i}`, 'li', { 'data-flow': 'item' })).join('')}</ul>` : '';
   return wrapSection('skills', `${sectionTitle(t, 'skills')}\n${paras(c, t, 'skills')}\n${rows ? `<dl class="skills">${rows}</dl>` : ''}${items}`);
 }
@@ -413,9 +531,9 @@ function entries(c: RenderContext, t: T, id: SectionId): string {
     const k = `section.${id}.entries.${i}`;
     return `<article class="entry" data-flow="item">
 <header class="entry__head">${tx(t, `${k}.title`, 'h3', { class: 'entry__title' })}${e.period ? tx(t, `${k}.period`, 'p', { class: 'entry__period caption' }) : ''}</header>
-${e.items.length > 1
-    ? `<ul class="list list--dash">${e.items.map((_, j) => tx(t, `${k}.items.${j}`, 'li')).join('')}</ul>`
-    : e.items.map((_, j) => tx(t, `${k}.items.${j}`, 'p', { class: 'entry__text' })).join('')}
+${e.items.length
+    ? `<ul class="lines">${e.items.map((_, j) => tx(t, `${k}.items.${j}`, 'li', { class: 'lines__item' })).join('')}</ul>`
+    : ''}
 </article>`;
   }).join('\n');
 }

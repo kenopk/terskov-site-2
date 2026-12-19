@@ -50,6 +50,14 @@ async function main() {
   const scene = gltf.scene;
   scene.updateMatrixWorld(true);
   if (scene.getObjectByName('prop_FL')) EXPECTED = QUAD;
+  // временные модели проектов (build-projects.mjs): корень, слой основания, 3–5 якорей, бюджет 600 КБ
+  const projectRoot = scene.children[0]?.userData?.kind === 'project-model' ? scene.children[0] : null;
+  if (projectRoot) {
+    const anchors = [];
+    scene.traverse((o) => o.name.startsWith('anchor_') && anchors.push(o.name));
+    EXPECTED = { root: [projectRoot.name], base: ['layer_base'], anchors };
+    if (anchors.length < 3 || anchors.length > 5) EXPECTED.anchors_3_5 = ['(нужно 3–5 якорей)'];
+  }
   let total = 0;
   const mats = new Map();
   const lines = [];
@@ -123,7 +131,8 @@ async function main() {
     const o = scene.getObjectByName(n);
     if (o) console.log(`  ${n}: ось шарнира ${JSON.stringify(o.userData.hingeAxis)}`);
   }
-  if (size > 3 * 1024 * 1024) ok = false;
+  if (size > (projectRoot ? 600 * 1024 : 3 * 1024 * 1024)) ok = false;
+  if (projectRoot) console.log(`  бюджет модели проекта 600 КБ: ${size <= 600 * 1024 ? 'OK' : 'ПРЕВЫШЕН'}`);
   process.exit(ok ? 0 : 1);
 }
 

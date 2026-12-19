@@ -48,5 +48,9 @@
     }
   ],
   "order": 40,
-  "featured": true
+  "featured": true,
+  "model": {
+    "src": "assets/models/projects/esp32-drivers/model.glb",
+    "temporary": true
+  }
 }

@@ -84,6 +84,18 @@ export function checkStatic(outDir: string): CheckReport {
       }
       for (const m of body.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) checkRef(f, m[1]!, 'resource');
       if (/serviceWorker\.register/.test(body)) problems.push(`${rel(f)}: регистрация service worker`);
+      // модели, которые сцена загрузит по site-data (дрон и витрина): файл есть, не .glb (артефакт его не отдаёт)
+      const sd = /<script type="application\/json" id="site-data">([\s\S]*?)<\/script>/.exec(html);
+      if (sd) {
+        let data: { drone?: { model?: { src?: string } }; showcase?: Array<{ model: string | null }> } = {};
+        try { data = JSON.parse(sd[1]!) as typeof data; } catch { problems.push(`${rel(f)}: site-data — некорректный JSON`); }
+        const models = [data.drone?.model?.src, ...(data.showcase ?? []).map((x) => x.model)].filter((x): x is string => Boolean(x));
+        for (const m of models) {
+          checked++;
+          if (/\.glb$/i.test(m)) problems.push(`${rel(f)}: модель .glb в site-data (в артефакте нужен .gltf.json) — ${m}`);
+          else checkRef(f, m, 'resource');
+        }
+      }
     } else if (ext === '.css') {
       const css = readFileSync(f, 'utf8');
       for (const m of css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) checkRef(f, m[1]!, 'resource');

@@ -1,0 +1,101 @@
+/**
+ * Выбор движения пользователем (R31):
+ *  - «Включить анимацию» — когда система просит меньше движения (prefers-reduced-motion, на Windows —
+ *    «Эффекты анимации» выкл.), сайт статичен, но кнопка заметна; выбор запоминается (localStorage motion.enabled);
+ *  - «Пауза анимации» — как у Indx: останавливает самодвижущееся (сцена, CSS-анимации), выбор запоминается
+ *    (motion.paused). WCAG 2.2.2 «Пауза, стоп, скрыть».
+ * В песочнице без localStorage выбор живёт до перезагрузки.
+ */
+export const MOTION_ENABLED_KEY = 'motion.enabled';
+export const MOTION_PAUSED_KEY = 'motion.paused';
+
+export interface MotionPrefs {
+  /** prefers-reduced-motion: reduce */
+  systemReduced: boolean;
+  /** Пользователь нажал «Включить анимацию» */
+  enabled: boolean;
+  /** Итог: меньше движения */
+  reduced: boolean;
+  paused: boolean;
+}
+
+const memory = new Map<string, string>();
+export const store = {
+  get(k: string): string | null {
+    try { return localStorage.getItem(k); } catch { return memory.get(k) ?? null; }
+  },
+  set(k: string, v: string | null) {
+    try {
+      if (v === null) localStorage.removeItem(k);
+      else localStorage.setItem(k, v);
+    } catch {
+      if (v === null) memory.delete(k);
+      else memory.set(k, v);
+    }
+  },
+};
+
+export function resolveMotion(systemReduced: boolean, enabled: boolean, paused: boolean): MotionPrefs {
+  return { systemReduced, enabled, reduced: systemReduced && !enabled, paused };
+}
+
+export function readMotionPrefs(win: Window = window): MotionPrefs {
+  const systemReduced = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  return resolveMotion(systemReduced, store.get(MOTION_ENABLED_KEY) === '1', store.get(MOTION_PAUSED_KEY) === '1');
+}
+
+export interface MotionControls {
+  prefs: MotionPrefs;
+}
+
+/**
+ * Кнопки в [data-motion-ctl] (разметка — src/render/pages.ts → motionControls).
+ * onEnable — после нажатия «Включить анимацию» (страница переводит сцену в полный режим);
+ * onPause — переключение паузы.
+ */
+export function initMotionControls(o: {
+  prefs: MotionPrefs;
+  t(key: string): string;
+  onEnable(): void;
+  onPause(paused: boolean): void;
+  root?: ParentNode;
+}): MotionControls | null {
+  const root = o.root ?? document;
+  const box = root.querySelector<HTMLElement>('[data-motion-ctl]');
+  const enable = box?.querySelector<HTMLButtonElement>('[data-motion-enable]');
+  const pause = box?.querySelector<HTMLButtonElement>('[data-motion-pause]');
+  if (!box || !enable || !pause) return null;
+  const prefs = { ...o.prefs };
+  const html = document.documentElement;
+
+  html.classList.toggle('motion-enabled', prefs.enabled);
+  html.classList.toggle('motion-reduced', prefs.reduced);
+  const render = () => {
+    enable.hidden = !prefs.reduced;
+    pause.hidden = prefs.reduced;
+    pause.setAttribute('aria-pressed', String(prefs.paused));
+    html.classList.toggle('motion-paused', prefs.paused && !prefs.reduced);
+    box.hidden = false;
+  };
+
+  enable.addEventListener('click', () => {
+    prefs.enabled = true;
+    prefs.reduced = false;
+    store.set(MOTION_ENABLED_KEY, '1');
+    html.classList.add('motion-enabled');
+    html.classList.remove('motion-reduced');
+    if (prefs.paused) { prefs.paused = false; store.set(MOTION_PAUSED_KEY, null); }
+    render();
+    pause.focus({ preventScroll: true }); // кнопка, на которой был фокус, исчезла
+    o.onEnable();
+  });
+  pause.addEventListener('click', () => {
+    prefs.paused = !prefs.paused;
+    store.set(MOTION_PAUSED_KEY, prefs.paused ? '1' : null);
+    render();
+    o.onPause(prefs.paused);
+  });
+
+  render();
+  return { prefs };
+}

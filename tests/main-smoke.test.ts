@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * Дымовой тест клиента целиком (src/main.ts) на странице-превью: прелоадер по событиям → передача,
- * анимации первого экрана, смена языка с анимацией, раскрытие «Все проекты» — без ошибок.
+ * анимации первого экрана, смена языка с анимацией, витрина и «Пауза анимации» — без ошибок.
  * Раскладки в happy-dom нет, поэтому проверяем логику и состояния, а не картинку.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -41,9 +41,21 @@ describe('клиент: главная (превью)', () => {
     expect(document.querySelector('h1')!.textContent).toBe('Alexander');
     expect(document.querySelector('[data-live]')!.textContent).toBe('en');
 
-    // «Все проекты» раскрываются на месте
-    document.querySelector<HTMLButtonElement>('[data-reveal-projects]')!.click();
-    expect(document.querySelectorAll('.project[data-extra]:not([hidden])').length).toBe(2);
+    // витрина: строка-суть переведена, у секций есть прогресс для CSS
+    expect(document.querySelector('[data-exhibit="one-repo"] .exhibit__lead')!.textContent).toBe('Short');
+    expect(document.querySelector<HTMLElement>('[data-exhibit="one-repo"]')!.style.getPropertyValue('--p')).not.toBe('');
+
+    // «Пауза анимации» (R31): видна без reduced motion, переключается и запоминается
+    const pause = document.querySelector<HTMLButtonElement>('[data-motion-pause]')!;
+    expect(document.querySelector<HTMLElement>('[data-motion-ctl]')!.hidden).toBe(false);
+    expect(pause.hidden).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('[data-motion-enable]')!.hidden).toBe(true);
+    pause.click();
+    expect(pause.getAttribute('aria-pressed')).toBe('true');
+    expect(document.documentElement.classList.contains('motion-paused')).toBe(true);
+    expect(localStorage.getItem('motion.paused')).toBe('1');
+    pause.click();
+    expect(document.documentElement.classList.contains('motion-paused')).toBe(false);
 
     // статичный крупный план без сцены: выноски списком
     document.querySelector<HTMLButtonElement>('[data-closeup]')!.click();

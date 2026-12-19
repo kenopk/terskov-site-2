@@ -1,43 +1,62 @@
 /**
- * Сцена сайта (R25, R19): процедурное небо над морем облаков + VTOL-дрон с хореографией.
- * Контракт — src/client/scene-contract.ts (v2). Документация — docs/scene/README.md.
+ * Сцена сайта (R25, R19, R29–R31): процедурное небо над морем облаков, VTOL-дрон с хореографией
+ * и витрина проектов (модели, разнесённый вид, подписи частей) — один рендерер, один цикл кадров.
+ * Контракт — src/client/scene-contract.ts (v3). Документация — docs/scene/README.md, docs/scene/showcase.md.
  *
- * Режимы: full — WebGL2-сцена (controller.ts, грузится отдельным чанком вместе с three.js);
- * static — сцена не запускается, страница показывает постер неба и статичные рендеры дрона
- * (reduced motion, нет WebGL2, телефон, слабое устройство). ?scene=full|static — принудительно, ?debug — оверлей.
+ * Режимы (core/mode.ts → decideMode): full — WebGL2-сцена (controller.ts, отдельный чанк с three.js);
+ * static — сцена не запускается, страница показывает постер неба, статичный рендер дрона и запасные кадры витрины.
+ * Любой отказ прозрачен: window.__scene = { status, reason, details, … }, console.warn с причиной,
+ * плашка — ?debug или три нажатия D. ?scene=full|static — принудительно.
  */
 import type { SceneApi, SceneContext } from '../client/scene-contract.ts';
-import { chooseMode, type SceneMode } from './core/mode.ts';
+import { decideMode, type MotionOverride, type SceneMode } from './core/mode.ts';
+import { probeWebGL2, StatusBoard } from './status.ts';
 
-function hasWebGL2(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2', { failIfMajorPerformanceCaveat: true });
-    const ok = Boolean(gl);
-    (gl as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext();
-    return ok;
-  } catch {
-    return false;
-  }
-}
+let board: StatusBoard | null = null;
 
 export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
-  const q = new URLSearchParams(location.search).get('scene');
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const mode = chooseMode({
-    webgl2: hasWebGL2(),
-    reducedMotion: ctx.motion.reduced,
-    width: innerWidth,
-    pointerFine: ctx.motion.finePointer,
-    deviceMemory: typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null,
-    cores: typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : null,
-    force: q === 'full' || q === 'static' ? (q as SceneMode) : null,
-  });
-  if (mode === 'static') {
-    ctx.report.event(ctx.motion.reduced ? 'reduced_motion' : 'webgl_fail');
+  // повторный mount (страница перезапускает сцену после «Включить анимацию») — та же доска состояния
+  board ??= new StatusBoard();
+  const status = board;
+  try {
+    const q = new URLSearchParams(location.search).get('scene');
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const sys = ctx.motion.systemReduced ?? ctx.motion.reduced;
+    // страница уже свела системную настройку и выбор посетителя в motion.reduced; восстанавливаем, кто решил
+    const override: MotionOverride = sys && !ctx.motion.reduced ? 'on' : !sys && ctx.motion.reduced ? 'off' : null;
+    const decision = decideMode({
+      webgl: probeWebGL2(),
+      reducedMotion: sys,
+      width: innerWidth,
+      pointerFine: ctx.motion.finePointer,
+      deviceMemory: typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null,
+      cores: typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : null,
+      force: q === 'full' || q === 'static' ? (q as SceneMode) : null,
+      override,
+    });
+    status.patch({ mode: decision.mode, quality: decision.quality });
+    if (decision.mode === 'static') {
+      status.set('static', decision.reason, decision.details);
+      ctx.report.event(decision.reason === 'reduced-motion' || decision.reason === 'user-off' ? 'reduced_motion' : 'webgl_fail');
+      ctx.report.state('failed');
+      for (const it of ctx.showcase?.items ?? []) ctx.report.exhibit?.(it.slug, 'failed');
+      return;
+    }
+    status.set('starting', decision.reason, decision.details);
+    let mod: typeof import('./controller.ts');
+    try {
+      mod = await import('./controller.ts');
+    } catch (e) {
+      status.set('failed', 'chunk-load', `не загрузился модуль сцены: ${String(e)}`);
+      ctx.report.event('webgl_fail');
+      ctx.report.state('failed');
+      return;
+    }
+    return await mod.mountFull(ctx, { status, quality: decision.quality });
+  } catch (e) {
+    status.set('failed', 'exception', e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e));
+    ctx.report.event('webgl_fail');
     ctx.report.state('failed');
-    return;
+    document.documentElement.classList.remove('scene-ready');
   }
-  const { mountFull } = await import('./controller.ts');
-  return mountFull(ctx);
 }

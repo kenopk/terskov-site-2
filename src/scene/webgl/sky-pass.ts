@@ -92,7 +92,7 @@ export class SkyPass {
       glslVersion: GLSL3,
       vertexShader: SKY_VERT,
       fragmentShader: BLIT_FRAG,
-      uniforms: { uTex: { value: null } },
+      uniforms: { uTex: { value: null }, uTexel: { value: new Vector2(1 / 4, 1 / 4) }, uBlur: { value: 0 }, uDim: { value: 0 } },
       depthTest: false,
       depthWrite: false,
     });
@@ -129,6 +129,13 @@ export class SkyPass {
       w = maxW;
     }
     this.rt.setSize(w, h);
+    (this.blitMat.uniforms.uTexel!.value as Vector2).set(1 / w, 1 / h);
+  }
+
+  /** Витрина: размытие (тексели цели неба) и затемнение 0…1. */
+  setMood(blur: number, dim: number): void {
+    this.blitMat.uniforms.uBlur!.value = blur;
+    this.blitMat.uniforms.uDim!.value = dim;
   }
 
   get size(): { w: number; h: number } {
@@ -149,11 +156,14 @@ export class SkyPass {
     (u.uTan!.value as Vector2).set(tanX, tanY);
   }
 
-  render(renderer: WebGLRenderer): void {
-    this.quad.material = this.skyMat;
-    renderer.setRenderTarget(this.rt);
-    renderer.render(this.scene, this.cam);
-    renderer.setRenderTarget(null);
+  /** update=false — только растяжка прошлого кадра неба (экономия на слабом GPU). */
+  render(renderer: WebGLRenderer, update = true): void {
+    if (update) {
+      this.quad.material = this.skyMat;
+      renderer.setRenderTarget(this.rt);
+      renderer.render(this.scene, this.cam);
+      renderer.setRenderTarget(null);
+    }
     this.blitMat.uniforms.uTex!.value = this.rt.texture;
     this.quad.material = this.blitMat;
     renderer.render(this.scene, this.cam);

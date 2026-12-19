@@ -10,11 +10,17 @@ import type { SectionId } from '../content/schema.ts';
 import { damp, FlightAttitude } from './core/attitude.ts';
 import { Choreographer, chooseJointShift, closeHoldPosition, computeCloseScale, type ChoreoFrame, type ChoreoTokens, type Phase } from './core/choreo.ts';
 import { makeEases } from './core/easing.ts';
-import { autoCloseUpEligible } from './core/mode.ts';
+import { autoCloseUpEligible, type Quality } from './core/mode.ts';
+import { QualityGovernor } from './core/quality.ts';
 import { NARROW_PX, scrollPose, sectionProgress, stationsFromConfig, type Station } from './core/stations.ts';
 import { clamp, DEG, type V3 } from './core/vec.ts';
 import { DebugOverlay } from './debug.ts';
 import { CalloutOverlay, type Rect } from './overlay/callouts.ts';
+import { PartLabels } from './overlay/part-labels.ts';
+import { ShowcaseDirector, type DirectorFrame } from './showcase-director.ts';
+import { StatusBoard, type FailReason } from './status.ts';
+import { SHOWCASE } from './core/showcase.ts';
+import { ShowcaseRig } from './webgl/showcase.ts';
 import { mixPresets, presetFor, type SkyUniforms } from './sky/sky-model.ts';
 import { Stage, type StageOpts } from './webgl/stage.ts';
 
@@ -31,6 +37,10 @@ type Lift = number | 'parked';
 export interface ControllerDeps {
   /** Для тестов: подмена WebGL-сцены (в Node нет WebGL2). */
   createStage?: (o: StageOpts) => Stage;
+  /** window.__scene и плашка причины (index.ts) */
+  status?: StatusBoard;
+  /** стартовое качество (core/mode.ts) */
+  quality?: Quality;
 }
 
 export async function mountFull(ctx: SceneContext, deps: ControllerDeps = {}): Promise<SceneApi | void> {
@@ -87,10 +97,21 @@ class Controller {
   private readonly tickFn = (time: number, deltaMs: number) => this.tick(time, deltaMs);
 
   private readonly deps: ControllerDeps;
+  private readonly status: StatusBoard;
+  private governor: QualityGovernor | null = null;
+  private rig: ShowcaseRig | null = null;
+  private director: ShowcaseDirector | null = null;
+  private labels: PartLabels | null = null;
+  private show: DirectorFrame = { mood: 0, escort: 0, side: 1, focus: null };
+  private mood = 0;
+  private paused = false;
+  private tickErrors = 0;
 
   constructor(ctx: SceneContext, deps: ControllerDeps) {
     this.ctx = ctx;
     this.deps = deps;
+    this.status = deps.status ?? new StatusBoard();
+    this.paused = Boolean(ctx.motion.paused);
     this.choreo = new Choreographer(V2 as unknown as ChoreoTokens, this.eases, ctx.callouts.items.length);
     this.skyEnabled = ctx.data.background.mode !== 'image';
   }
@@ -100,33 +121,50 @@ class Controller {
       closeUp: () => this.closeUp(),
       release: () => this.release(),
       destroy: () => this.destroy(),
+      setPaused: (p: boolean) => {
+        this.paused = p;
+      },
     };
   }
 
   async init(): Promise<boolean> {
     const { ctx } = this;
     try {
-      const o: StageOpts = { host: ctx.canvasHost, dprMax: perfTokens.dprMax, vfovDeg: VFOV, skyEnabled: this.skyEnabled, onFail: () => this.fail() };
+      const o: StageOpts = { host: ctx.canvasHost, dprMax: perfTokens.dprMax, vfovDeg: VFOV, skyEnabled: this.skyEnabled, onFail: (r) => this.fail(r) };
       this.stage = this.deps.createStage ? this.deps.createStage(o) : new Stage(o);
     } catch (e) {
-      console.warn('scene: WebGL2 недоступен — запасной режим.', e);
+      this.status.set('failed', 'renderer', `WebGLRenderer не создан: ${String(e)}`);
       ctx.report.event('webgl_fail');
       ctx.report.state('failed');
       return false;
     }
+    // качество: стартовое по режиму, дальше — по fps
+    const A = perfTokens.adaptiveDpr;
+    const low = this.deps.quality === 'low';
+    this.governor = new QualityGovernor({ dprStart: this.stage.dpr, minDpr: A.minDpr, step: A.step, frameMsThreshold: A.frameMsThreshold, framesWindow: A.framesWindow, low });
+    if (low && this.stage.setQuality) this.stage.setQuality(this.governor.state);
+    this.status.patch({ quality: low ? 'low' : 'high', qualityLevel: this.governor.state.level });
+    this.setupShowcase();
     ctx.report.event('webgl');
     this.stage.resize(innerWidth, innerHeight);
     this.measure();
     this.applySky(0, 0, 0, true);
     this.stage.precompile();
     if (this.stage.isFailed) return false;
+    this.status.set('running', 'ok', low ? 'качество low' : '');
     if (new URLSearchParams(location.search).has('debug')) this.debug = new DebugOverlay();
     this.overlay = ctx.callouts.items.length ? new CalloutOverlay(ctx.layer, ctx.callouts.items, V2.callouts.order) : null;
 
     this.offs.push(
       ctx.on('abort', () => this.release()),
       ctx.on('resize', () => this.onResize()),
-      ctx.on('langchange', () => this.overlay?.invalidate()),
+      ctx.on('langchange', () => {
+        this.overlay?.invalidate();
+        this.labels?.relabel();
+      }),
+      ctx.on('motionpause', ({ paused }) => {
+        this.paused = paused;
+      }),
       ctx.on('pointer', (p) => {
         this.pointer = p;
         this.pointerPx = { x: ((p.x + 1) / 2) * innerWidth, y: ((p.y + 1) / 2) * innerHeight };
@@ -156,6 +194,7 @@ class Controller {
     // модель
     const cfg = ctx.data.drone.model;
     ctx.report.event('model_start');
+    this.status.patch({ drone: 'loading' });
     this.stage.drone
       .load(ctx.assetUrl(cfg.src), cfg, designColor.signal, (f, kb) => ctx.report.progress(f, kb))
       .then(() => {
@@ -165,19 +204,46 @@ class Controller {
         this.stage.drone.ensureTrails(this.stage.scene, new Color(designColor.plate));
         this.stage.precompile();
         ctx.report.event('light');
+        this.status.patch({ drone: 'ready' });
         this.modelAt = this.now;
         this.maybeStart();
       })
       .catch((e) => {
-        console.warn('scene: модель не загрузилась —', e);
+        if (this.dead) return;
+        // модели дрона нет — небо и витрина продолжают работать, страница показывает статичный кадр дрона
+        this.status.patch({ drone: 'failed' });
+        this.status.note('model', `модель дрона не загрузилась: ${e instanceof Error ? e.message : String(e)}`);
         ctx.report.event('model_fail');
-        this.fail();
+        ctx.report.state('failed');
       });
     ctx.handover.then(() => {
       this.handoverAt = this.now;
       this.maybeStart();
     });
     return true;
+  }
+
+  // ---------------------------------------------------------------- витрина
+
+  private setupShowcase(): void {
+    const items = this.ctx.showcase?.items ?? [];
+    if (!items.length) return;
+    const st = this.stage as Stage & { renderer?: Stage['renderer'] };
+    let director: ShowcaseDirector | null = null;
+    const rig = new ShowcaseRig(st.renderer ?? null, designColor.signal, (slug, s, ex) => director?.onState(slug, s, ex?.error));
+    rig.resize(innerWidth, innerHeight);
+    this.labels = new PartLabels(this.ctx.layer, () => this.ctx.getLang());
+    director = new ShowcaseDirector({
+      items,
+      rig,
+      labels: this.labels,
+      eases: this.eases,
+      report: (slug, s) => this.ctx.report.exhibit?.(slug, s),
+      status: (slug, s) => this.status.showcase(slug, s),
+    });
+    this.rig = rig;
+    this.director = director;
+    st.overlays?.push({ scene: rig.scene, camera: rig.camera, active: () => rig.active });
   }
 
   // ---------------------------------------------------------------- раскладка
@@ -218,6 +284,7 @@ class Controller {
       const r = ctx.layout.sections[id]!.getBoundingClientRect();
       return r.top + sy + r.height / 2;
     });
+    this.director?.measure(sy);
     const nr = ctx.layout.heroName.getBoundingClientRect();
     this.nameRectDoc = { left: nr.left, right: nr.right, top: nr.top + sy, bottom: nr.bottom + sy };
 
@@ -242,6 +309,7 @@ class Controller {
   private onResize(): void {
     if (!this.stage) return;
     this.stage.resize(innerWidth, innerHeight);
+    this.rig?.resize(innerWidth, innerHeight);
     this.measure();
     this.overlay?.invalidate();
   }
@@ -286,11 +354,16 @@ class Controller {
     }
   }
 
-  private fail(): void {
+  private fail(reason = ''): void {
     if (this.dead) return;
+    const kind: FailReason = reason.startsWith('shader') ? 'shader' : reason.startsWith('context lost') ? 'context-lost' : reason.startsWith('exception') ? 'exception' : 'renderer';
+    this.status.set('failed', kind, reason);
     this.ctx.report.event('webgl_fail');
     this.ctx.report.state('failed');
+    for (const it of this.ctx.showcase?.items ?? []) this.ctx.report.exhibit?.(it.slug, 'failed');
     this.destroy();
+    // постер неба снова виден (он гаснет по классу scene-ready после первого кадра)
+    document.documentElement.classList.remove('scene-ready');
   }
 
   private destroy(): void {
@@ -299,6 +372,8 @@ class Controller {
     this.ctx.ticker.remove(this.tickFn);
     this.offs.forEach((f) => f());
     this.overlay?.destroy();
+    this.labels?.destroy();
+    this.rig?.dispose();
     this.debug?.destroy();
     this.ctx.callouts.setMode('hidden');
     this.stage?.destroy();
@@ -333,6 +408,18 @@ class Controller {
 
   private tick(time: number, deltaMs: number): void {
     if (this.dead || this.stage.isFailed || !this.onScreen || document.hidden) return;
+    try {
+      this.frame(time, deltaMs);
+      this.tickErrors = 0;
+    } catch (e) {
+      // одно исключение — пропускаем кадр; повторяется — запасной режим с причиной (не спамим консоль каждый кадр)
+      this.tickErrors++;
+      if (this.tickErrors === 1) console.warn('scene: исключение в кадре', e);
+      if (this.tickErrors >= 3) this.fail(`exception: ${e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e)}`);
+    }
+  }
+
+  private frame(time: number, deltaMs: number): void {
     const t0 = performance.now();
     this.now = time;
     const dt = clamp(deltaMs / 1000, 0, perfTokens.dtClampMax);
@@ -343,6 +430,14 @@ class Controller {
 
     const pose = this.currentTarget();
     this.applySky(pose.index, pose.p, time);
+
+    // ---- витрина: модели проектов, подписи; дрон уходит «сопровождать»
+    if (this.director) {
+      this.show = this.director.frame(this.ctx.getScroll().y, W, H, dt, time, this.paused);
+      this.applyEscort(pose, this.show, W / H);
+    }
+    this.mood = damp(this.mood, this.show.mood, 6, dt);
+    stage.sky.setMood?.(SHOWCASE.sky.blur * this.mood, SHOWCASE.sky.dim * this.mood);
 
     // прерывание по самой прокрутке (страховка к событию abort)
     if (this.choreo.busy && Math.abs(this.ctx.getScroll().y - this.scrollAtStart) > 8) this.release();
@@ -364,7 +459,7 @@ class Controller {
       this.velPrev = [...vel] as V3;
 
       // взгляд на курсор (только pointer: fine) и доворот к строке проекта
-      const fine = this.ctx.motion.finePointer;
+      const fine = this.ctx.motion.finePointer && !this.paused;
       this.pointerS.x = damp(this.pointerS.x, fine ? this.pointer.x : 0, 4, dt);
       this.pointerS.y = damp(this.pointerS.y, fine ? this.pointer.y : 0, 4, dt);
       let yawProj = 0;
@@ -385,7 +480,7 @@ class Controller {
       });
 
       // покачивание висения (сумма синусоид), гаснет на манёвре
-      this.hoverW = damp(this.hoverW, f.hoverScale * (speed > 0.6 ? 0.3 : 1), 3, dt);
+      this.hoverW = damp(this.hoverW, this.paused ? 0 : f.hoverScale * (speed > 0.6 ? 0.3 : 1), 3, dt);
       const ch = HOVER.channels;
       const ph = HOVER.phaseOffsets;
       const sinc = (i: number) => Math.sin((2 * Math.PI * time) / ch[i]!.period + ph[i]!) * ch[i]!.amplitude * this.hoverW;
@@ -400,7 +495,10 @@ class Controller {
       else lift = att.wP > R.lift.parkWhenPlaneAbove ? 'parked' : speed > droneTokens.props.maneuverSpeedThreshold ? R.lift.maneuverRadPerSec : R.lift.hoverRadPerSec;
       const share = f.rotors ? f.rotors.pusherShare : att.wP;
       drone.updateRotors(dt, lift, R.pusher.windmillRadPerSec + (R.pusher.cruiseRadPerSec - R.pusher.windmillRadPerSec) * share, R);
-      drone.updateGimbal(dt, f.gimbalLook, stage.camera.position, V2.closeHold.gimbalLook.panLimitDeg, V2.closeHold.gimbalLook.tiltLimitDeg, V2.closeHold.gimbalLook.lambda);
+      // в витрине камера подвеса смотрит на модель проекта («снимает» её)
+      const lookModel = this.show.escort > 0.5 && this.show.focus != null && f.phase === 'scroll';
+      const lookAt = lookModel ? this.screenToWorld(this.show.focus!.x, this.show.focus!.y, 6) : stage.camera.position;
+      drone.updateGimbal(dt, f.gimbalLook || lookModel, lookAt, V2.closeHold.gimbalLook.panLimitDeg, V2.closeHold.gimbalLook.tiltLimitDeg, V2.closeHold.gimbalLook.lambda);
 
       // концевые следы — только самолётный режим на скорости
       const T = V2.speedTrails;
@@ -417,8 +515,10 @@ class Controller {
     } else {
       this.flowVel[1] = damp(this.flowVel[1], 0.3, 3, dt);
     }
-    stage.sky.flow.x += this.flowVel[0] * dt;
-    stage.sky.flow.y += this.flowVel[1] * dt;
+    if (!this.paused) {
+      stage.sky.flow.x += this.flowVel[0] * dt;
+      stage.sky.flow.y += this.flowVel[1] * dt;
+    }
 
     // ---- камера: лёгкая орбита по секциям + параллакс от курсора
     this.updateCamera(pose.position, pose.camera.orbitYawDeg + this.pointerS.x * 1.2, pose.camera.elevationDeg + this.pointerS.y * 0.8);
@@ -437,7 +537,7 @@ class Controller {
       this.ctx.report.firstFrame();
     }
 
-    this.adaptDpr(deltaMs);
+    this.adaptQuality(deltaMs);
     this.debug?.update({
       fps: deltaMs > 0 ? 1000 / deltaMs : 0,
       cpuMs: performance.now() - t0,
@@ -446,8 +546,40 @@ class Controller {
       wP: this.debugState.wP,
       speed: this.debugState.speed,
       dpr: stage.dpr,
-      sky: `${stage.sky.size.w}×${stage.sky.size.h}`,
+      sky: `${stage.sky.size.w}×${stage.sky.size.h}${stage.skyEvery > 1 ? ` /${stage.skyEvery}` : ''}`,
+      extra: this.director ? this.showcaseDebug() : '',
     });
+  }
+
+  private showcaseDebug(): string {
+    const st = this.director!.states;
+    const items = this.ctx.showcase?.items ?? [];
+    const on = items.map((it, i) => ({ it, s: st[i]! })).filter((x) => x.s.phase !== 'hidden');
+    const list = on.map((x) => `${x.it.slug} ${x.s.phase} разлёт ${x.s.explode.toFixed(2)}`).join(' · ');
+    return `витрина: ${list || '—'}  сопровождение ${this.show.escort.toFixed(2)}`;
+  }
+
+  /** Пиксель окна → мировая точка на луче камеры дрона на расстоянии dist. */
+  private screenToWorld(x: number, y: number, dist: number): Vector3 {
+    const cam = this.stage.camera;
+    const v = new Vector3((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2, 0.5).unproject(cam);
+    return v.sub(cam.position).normalize().multiplyScalar(dist).add(cam.position);
+  }
+
+  /**
+   * Сопровождение витрины: дрон маленьким уходит в верхний угол напротив модели и разворачивается к ней.
+   * Смешивание с позой прокрутки по весу escort (кривая traverse) — без рывков на входе и выходе.
+   */
+  private applyEscort(pose: { position: V3; yawDeg: number; pitchDeg: number; rollDeg: number }, sh: DirectorFrame, aspect: number): void {
+    const w = sh.escort;
+    if (w <= 0) return;
+    const sx = -sh.side;
+    const d = 8.5;
+    const target: V3 = [sx * 0.74 * TAN_H * aspect * d, 0.58 * TAN_H * d, CAM0[2] - d];
+    for (let k = 0; k < 3; k++) pose.position[k] = pose.position[k]! + (target[k]! - pose.position[k]!) * w;
+    pose.yawDeg += (-sx * 48 - pose.yawDeg) * w;
+    pose.pitchDeg += (6 - pose.pitchDeg) * w;
+    pose.rollDeg += (0 - pose.rollDeg) * w;
   }
 
   private debugState = { phase: 'idle' as string, wP: 0, speed: 0 };
@@ -529,14 +661,14 @@ class Controller {
     if (p === 'approach' || p === 'replayIn') this.scrollAtStart = this.ctx.getScroll().y;
   }
 
-  /** 30 кадров подряд дольше 20 мс — понизить плотность пикселей на 0,25 (не ниже 1). */
-  private adaptDpr(deltaMs: number): void {
-    const A = perfTokens.adaptiveDpr;
-    if (deltaMs > A.frameMsThreshold && deltaMs < 200) this.slowFrames++;
-    else this.slowFrames = 0;
-    if (this.slowFrames >= A.framesWindow && this.stage.dpr > A.minDpr) {
-      this.slowFrames = 0;
-      this.stage.resize(innerWidth, innerHeight, Math.max(A.minDpr, this.stage.dpr - A.step));
-    }
+  /** Адаптивное качество: N медленных кадров подряд — шаг вниз по лестнице (core/quality.ts), сцена не выключается. */
+  private adaptQuality(deltaMs: number): void {
+    const q = this.governor?.frame(deltaMs);
+    if (!q) return;
+    if (this.stage.setQuality) this.stage.setQuality(q);
+    else this.stage.resize(innerWidth, innerHeight, q.dpr);
+    this.status.patch({ qualityLevel: q.level });
+    this.status.note('ok', `качество снижено: dpr ${q.dpr}, небо ${q.skyScale}${q.skyEvery > 1 ? ' через кадр' : ''}`);
   }
+
 }

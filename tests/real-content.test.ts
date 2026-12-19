@@ -16,4 +16,10 @@ describe('content/ репозитория', () => {
   it('проекты без репозитория имеют статус in-progress (платы — «в разработке»)', () => {
     for (const p of c.projects.filter((x) => !x.primaryRepo)) expect(p.status, p.slug).toBe('in-progress');
   });
+
+  it('витрина (R30): у всех 7 главных проектов модель в assets/models/projects/<slug>/', () => {
+    const featured = c.projects.filter((p) => p.featured);
+    expect(featured).toHaveLength(7);
+    for (const p of featured) expect(p.media?.model.path, p.slug).toBe(`assets/models/projects/${p.slug}/model.glb`);
+  });
 });

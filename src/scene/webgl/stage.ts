@@ -30,6 +30,13 @@ export interface StageOpts {
   onFail(reason: string): void;
 }
 
+/** Дополнительный проход поверх основной сцены (витрина проектов: своя сцена, камера и свет). */
+export interface OverlayPass {
+  scene: Scene;
+  camera: PerspectiveCamera;
+  active(): boolean;
+}
+
 const X = new Vector3(1, 0, 0);
 
 export class Stage {
@@ -51,6 +58,12 @@ export class Stage {
   private readonly skyEnabled: boolean;
   dpr: number;
   readonly dprMax: number;
+  /** доля разрешения холста для неба (QualityGovernor) */
+  skyScale = 0.5;
+  /** небо пересчитывается раз в N кадров */
+  skyEvery = 1;
+  private frameNo = 0;
+  readonly overlays: OverlayPass[] = [];
   width = 1;
   height = 1;
 
@@ -76,6 +89,7 @@ export class Stage {
     });
     this.dprMax = o.dprMax;
     this.dpr = Math.min(window.devicePixelRatio || 1, o.dprMax);
+    this.skyScale = this.dpr > 1.25 ? 0.4 : 0.5;
     o.host.appendChild(this.canvas);
 
     this.camera = new PerspectiveCamera(o.vfovDeg, 1, 0.05, 200);
@@ -100,6 +114,7 @@ export class Stage {
   precompile(): void {
     try {
       this.renderer.compile(this.scene, this.camera);
+      for (const p of this.overlays) this.renderer.compile(p.scene, p.camera);
       if (this.skyEnabled) this.sky.render(this.renderer);
       if (this.lastSky) this.updateEnv(this.lastSky, 0, true);
     } catch (e) {
@@ -115,8 +130,19 @@ export class Stage {
     this.renderer.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
-    this.sky.scale = dpr > 1.25 ? 0.4 : 0.5;
+    this.sky.scale = this.skyScale;
     this.sky.setSize(this.width * dpr, this.height * dpr);
+    for (const p of this.overlays) {
+      p.camera.aspect = this.width / this.height;
+      p.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Новое качество от QualityGovernor. */
+  setQuality(q: { dpr: number; skyScale: number; skyEvery: number }): void {
+    this.skyScale = q.skyScale;
+    this.skyEvery = Math.max(1, q.skyEvery);
+    this.resize(this.width, this.height, q.dpr);
   }
 
   private lastSky: SkyUniforms | null = null;
@@ -170,11 +196,17 @@ export class Stage {
   render(): void {
     if (this.failed) return;
     try {
+      this.frameNo++;
       if (this.skyEnabled) {
-        this.sky.render(this.renderer);
+        this.sky.render(this.renderer, this.frameNo % this.skyEvery === 0);
         this.renderer.clearDepth();
       } else this.renderer.clear(true, true, false);
       this.renderer.render(this.scene, this.camera);
+      for (const p of this.overlays) {
+        if (!p.active()) continue;
+        this.renderer.clearDepth();
+        this.renderer.render(p.scene, p.camera);
+      }
     } catch (e) {
       this.fail(String(e));
     }

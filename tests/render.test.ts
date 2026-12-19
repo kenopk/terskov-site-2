@@ -68,10 +68,83 @@ describe('renderPage: главная', () => {
     expect(data.drone.model.src).toBe('assets/models/drone.glb');
   });
 
-  it('на главной только featured-проекты и ссылка на все проекты', () => {
-    const slugs = [...doc.querySelectorAll('#projects [data-project]')].map((li) => li.getAttribute('data-project'));
-    expect(slugs).toEqual(['one-repo', 'many']);
+  it('витрина: секция на каждый featured-проект, ниже — компактный индекс всех проектов и ссылка на страницу', () => {
+    const exhibits = [...doc.querySelectorAll('#projects [data-exhibit]')].map((el) => el.getAttribute('data-exhibit'));
+    expect(exhibits).toEqual(['one-repo', 'many']);
+    const index = [...doc.querySelectorAll('#projects .projects--compact [data-project]')];
+    expect(index.map((li) => li.getAttribute('data-project'))).toEqual(['one-repo', 'many', 'no-repo', 'xss']);
+    expect(index.every((li) => li.id.startsWith('index-') && !li.querySelector('.project__summary'))).toBe(true);
     expect(doc.querySelector('#projects a[data-route="projects"]')?.getAttribute('href')).toBe('/repo/ru/projects/');
+    // id без повторов (якоря fact70 ведут на секцию-витрину project-<slug>)
+    const ids = [...doc.querySelectorAll('[id]')].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(doc.getElementById('project-one-repo')?.hasAttribute('data-exhibit')).toBe(true);
+  });
+
+  it('секция-витрина: заголовок, одна строка-суть, статус, теги, кнопка репозитория, область сцены', () => {
+    const one = doc.querySelector('[data-exhibit="one-repo"]')!;
+    expect(one.getAttribute('aria-labelledby')).toBe('exhibit-one-repo-title');
+    expect(one.querySelector('h3.exhibit__title')?.textContent).toBe('Один');
+    expect(one.querySelector('.exhibit__lead')?.getAttribute('data-i18n')).toBe('project.one-repo.lead');
+    expect(one.querySelector('[data-i18n="status.in-progress"]')).not.toBeNull();
+    expect(one.querySelectorAll('.exhibit__tag').length).toBeGreaterThan(0);
+    const repo = one.querySelector('a.exhibit__repo')!;
+    expect(repo.getAttribute('target')).toBe('_blank');
+    expect(repo.querySelector('[data-i18n="ui.repo"]')).not.toBeNull();
+    expect(one.querySelector('[data-exhibit-stage]')?.getAttribute('aria-hidden')).toBe('true');
+    expect(one.getAttribute('style')).toMatch(/--exhibit-h:\d+/);
+    // несколько ссылок — по кнопке на каждую
+    expect(doc.querySelectorAll('[data-exhibit="many"] a.exhibit__repo')).toHaveLength(3);
+  });
+
+  it('витрина: модель и запасные кадры из сборки — img lazy с размерами, подпись «Модель временная»', () => {
+    const content = sampleContent();
+    content.projects[0]!.media = {
+      model: { file: 'assets/models/projects/one-repo/model.glb', path: 'assets/models/projects/one-repo/model.glb' },
+      temporary: true,
+      renders: { hero: { file: 'a', path: 'a' }, exploded: { file: 'b', path: 'b' } },
+    };
+    const d = parse(renderPage(ctx({
+      content,
+      assets: {
+        scripts: [], styles: [],
+        exhibits: { 'one-repo': { model: 'assets/models/projects/one-repo/model.glb', temporary: true, hero: { src: '/repo/h.webp', width: 1200, height: 800 }, exploded: { src: '/repo/e.webp', width: 1200, height: 800 } } },
+      },
+    })));
+    const one = d.querySelector('[data-exhibit="one-repo"]')!;
+    expect(one.getAttribute('data-model-state')).toBe('pending');
+    const imgs = [...one.querySelectorAll('img.exhibit__still')];
+    expect(imgs).toHaveLength(2);
+    for (const img of imgs) {
+      expect(img.getAttribute('loading')).toBe('lazy');
+      expect(img.getAttribute('width')).toBe('1200');
+      expect(img.getAttribute('height')).toBe('800');
+    }
+    expect(one.querySelector('[data-i18n="ui.droneTemporary"]')).not.toBeNull();
+    const data = JSON.parse(d.getElementById('site-data')!.textContent!);
+    expect(data.showcase).toEqual([
+      { slug: 'one-repo', model: 'assets/models/projects/one-repo/model.glb', temporary: true },
+      { slug: 'many', model: null, temporary: true },
+    ]);
+    // без модели — заглушка, без подписи
+    expect(d.querySelector('[data-exhibit="many"] .exhibit__placeholder')).not.toBeNull();
+    expect(d.querySelector('[data-exhibit="many"]')?.getAttribute('data-model-state')).toBe('none');
+  });
+
+  it('управление движением (R31): «Включить анимацию» и «Пауза анимации», скрыты без JS', () => {
+    const box = doc.querySelector('[data-motion-ctl]')!;
+    expect(box.hasAttribute('hidden')).toBe(true);
+    expect(box.querySelector('button[data-motion-enable] [data-i18n="ui.motionEnable"]')).not.toBeNull();
+    expect(box.querySelector('button[data-motion-pause]')?.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('навыки — короткими тегами, обязанности — строками', () => {
+    const content = sampleContent();
+    const sk = content.site.sections.find((x) => x.id === 'skills')!;
+    sk.groups = [{ label: { ru: 'Языки', en: 'Languages' }, value: { ru: 'C, C++, ассемблер', en: 'C, C++, assembly' } }];
+    const d = parse(renderPage(ctx({ content })));
+    expect([...d.querySelectorAll('#skills .chip')].map((c) => c.textContent)).toEqual(['C', 'C++', 'ассемблер']);
+    expect(d.querySelector('#skills .chip')?.getAttribute('data-i18n')).toBe('section.skills.groups.0.part.0');
   });
 
   it('пользовательский текст экранируется', () => {
@@ -150,9 +223,9 @@ describe('превью-сборка (артефакт)', () => {
     for (const u of refs) expect(u, u).toMatch(/^\.\//);
   });
 
-  it('остальные проекты — скрытые строки и кнопка «Все проекты»; «Авторы» — панель в подвале', () => {
-    expect(doc.querySelectorAll('.project[data-extra][hidden]').length).toBe(2);
-    expect(doc.querySelector('button[data-reveal-projects]')).not.toBeNull();
+  it('все проекты — компактный индекс на месте (заголовок без ссылки); «Авторы» — панель в подвале', () => {
+    expect(doc.querySelectorAll('.projects--compact .project:not([hidden])').length).toBe(4);
+    expect(doc.querySelector('.showcase__index-title a')).toBeNull();
     expect(doc.querySelector('#credits-panel')).not.toBeNull();
     expect(doc.querySelector('button[aria-controls="credits-panel"]')).not.toBeNull();
   });

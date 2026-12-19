@@ -28,6 +28,8 @@ export function devPages(cfg: BuildConfig, root = process.cwd()): Plugin {
           const sub = normalize(rel.slice('assets/'.length));
           if (sub.startsWith('..')) return next();
           const candidates = [join(root, '.generated', sub), join(root, 'assets', sub)];
+          // файлы из папки проекта: assets/projects/<slug>/x → content/projects/<slug>/x (как в сборке)
+          if (sub.startsWith('projects/')) candidates.push(join(root, 'content', sub));
           const file = candidates.find((f) => existsSync(f) && statSync(f).isFile());
           if (!file) return next();
           res.setHeader('Content-Type', TYPES[extname(file)] ?? 'application/octet-stream');
@@ -49,9 +51,12 @@ export function devPages(cfg: BuildConfig, root = process.cwd()): Plugin {
           const poster = bg.mode === 'procedural' && existsSync(join(root, bg.poster)) ? { src: cfg.base + bg.poster } : null;
           const r = (f: string) => ({ src: `${cfg.base}assets/models/renders/${f}` });
           const stills = existsSync(join(root, 'assets/models/renders/vtol-hero.png')) ? { hero: r('vtol-hero.png'), close: r('vtol-close.png') } : null;
+          // витрина: модели и рендеры прямо из исходников (без WebP и копирования)
+          const { projectMedia } = (await server.ssrLoadModule('/scripts/lib/project-media.ts')) as typeof import('./project-media.ts');
+          const exhibits = await projectMedia(content, { root, outDir: null, base: cfg.base, preview: false, warn: () => {} });
           const ctx: import('../../src/render/pages.ts').RenderContext = {
             content, config: cfg, lang: parsed?.lang ?? 'ru', route: parsed?.route ?? 'home',
-            assets: { scripts: [`${cfg.base}src/main.ts`], styles: [], poster, stills },
+            assets: { scripts: [`${cfg.base}src/main.ts`], styles: [], poster, stills, exhibits },
           };
           const html = isRoot ? pages.renderRootIndex(ctx) : parsed ? pages.renderPage(ctx) : pages.render404(ctx);
           res.setHeader('Content-Type', 'text/html; charset=utf-8');

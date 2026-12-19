@@ -22,10 +22,13 @@ export const UI_KEYS = [
   'menu', 'menuClose', 'resumePdfShort', 'reposCount', 'reposToggleAria', 'calloutsHeading', 'calloutPending',
   'calloutPendingSr', 'droneFigure', 'closeUp', 'closeUpBack', 'preloaderLabel', 'preloaderSkip', 'projectsList',
   'contactsList', 'factAnchorAria', 'backToTop', 'copyright', 'email', 'langChanged', 'creditsIntro', 'creditsModelText',
+  // витрина проектов и управление движением (R29–R31)
+  'repo', 'motionEnable', 'motionPause',
 ] as const;
 export type UiKey = (typeof UI_KEYS)[number];
 
 export const SUMMARY_MAX = 160;
+export const LEAD_MAX = 90;
 
 const text = z.string().trim().min(1);
 export const localized = z.strictObject({ ru: text, en: text });
@@ -47,6 +50,30 @@ export const LINK_KINDS = ['repo', 'demo', 'docs'] as const;
 export const STATUSES = ['idea', 'in-progress', 'done'] as const;
 export type Status = (typeof STATUSES)[number];
 
+/**
+ * Путь к файлу модели/рендера проекта (R30): «assets/…» — от корня сайта, иначе — относительно
+ * папки проекта content/projects/<slug>/ (такой файл сборка копирует в assets/projects/<slug>/).
+ */
+const projectFile = (exts: RegExp, hint: string) => z
+  .string()
+  .regex(/^(?!\/)(?!.*\.\.)(?![a-z]+:)[\w./-]+$/i, { error: 'путь без «..» и схемы: assets/… от корня сайта или файл в папке проекта' })
+  .regex(exts, { error: hint });
+
+export const MODEL_EXT = /\.(glb|gltf)$/i;
+export const RENDER_EXT = /\.(png|webp|jpe?g)$/i;
+
+/** 3D-модель проекта для витрины (необязательно). Нет файла — сборка предупреждает, страница показывает рендеры/заглушку. */
+export const projectModelSchema = z.strictObject({
+  src: projectFile(MODEL_EXT, 'файл модели .glb или .gltf'),
+  /** Временная модель (подпись «Модель временная»); false — настоящая от владельца */
+  temporary: z.boolean(),
+  /** Запасные кадры без WebGL / при reduced motion; по умолчанию render-hero.png и render-exploded.png рядом с моделью */
+  renders: z.strictObject({
+    hero: projectFile(RENDER_EXT, 'картинка .png, .webp или .jpg'),
+    exploded: projectFile(RENDER_EXT, 'картинка .png, .webp или .jpg'),
+  }).optional(),
+});
+
 export const linkSchema = z.strictObject({
   label: localized,
   url: httpsUrl,
@@ -63,6 +90,10 @@ export const projectSchema = z.strictObject({
   order: z.number(),
   featured: z.boolean(),
   cover: sitePath.nullable().optional(),
+  /** Одна строка-суть для витрины (до 90 символов); нет — первое предложение summary */
+  lead: z.strictObject({ ru: text.max(LEAD_MAX), en: text.max(LEAD_MAX) }).optional(),
+  /** 3D-модель для витрины главной (R30) */
+  model: projectModelSchema.optional(),
   /** Служебные пометки для редактора ([УТОЧНИТЬ] и т. п.), на сайт не выводятся */
   todo: z.array(z.string()).optional(),
 });
@@ -194,6 +225,7 @@ export const droneConfigSchema = z.strictObject({
 export type Localized = z.infer<typeof localized>;
 export type Link = z.infer<typeof linkSchema>;
 export type ProjectData = z.infer<typeof projectSchema>;
+export type ProjectModelData = z.infer<typeof projectModelSchema>;
 export type Site = z.infer<typeof siteSchema>;
 export type DroneConfig = z.infer<typeof droneConfigSchema>;
 export type Background = z.infer<typeof backgroundSchema>;

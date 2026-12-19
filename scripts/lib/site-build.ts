@@ -19,6 +19,7 @@ import { type BuildConfig, resolveConfig } from './config.ts';
 import { readContent } from './content-fs.ts';
 import { generateImages, srcset } from './images.ts';
 import { findPdfFonts, renderResumePdf } from './pdf.ts';
+import { previewDroneModel, projectMedia } from './project-media.ts';
 
 export type BuildMode = 'full' | 'preview';
 
@@ -144,15 +145,21 @@ async function droneStills(root: string, outDir: string, base: string): Promise<
   return out;
 }
 
-/** Модели: всё из assets/models, кроме archive/ и исходных PNG-рендеров (3Д-ФС1, 3Д-ФС2). */
-function copyModels(root: string, outDir: string) {
+/**
+ * Модели: всё из assets/models, кроме archive/ и исходных PNG-рендеров дрона и проектов (3Д-ФС1, 3Д-ФС2;
+ * рендеры идут в WebP отдельно). В превью .glb/.gltf/.bin не копируем: модели пишутся как *.gltf.json.
+ */
+export function copyModels(root: string, outDir: string, preview = false) {
   const from = join(root, 'assets/models');
   if (!existsSync(from)) return;
   cpSync(from, join(outDir, 'assets/models'), {
     recursive: true,
     filter: (s) => {
       const rel = relative(from, s).split('\\').join('/');
-      return !(rel === 'archive' || rel.startsWith('archive/') || /^renders\/.+\.png$/i.test(rel));
+      if (rel === 'archive' || rel.startsWith('archive/')) return false;
+      if (/^(renders|projects)\/.+\.(png|jpe?g)$/i.test(rel)) return false;
+      if (preview && /\.(glb|gltf|bin)$/i.test(rel)) return false;
+      return true;
     },
   });
 }
@@ -167,8 +174,8 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
     : resolveConfig(opts.env ?? process.env);
   log(`▸ ${opts.mode}: base=${config.base}  siteUrl=${config.siteUrl}`);
 
-  const content = readContent(root);
-  log(`✔ контент: ${content.projects.length} проектов, фон: ${content.site.background.mode}`);
+  const source = readContent(root);
+  log(`✔ контент: ${source.projects.length} проектов, фон: ${source.site.background.mode}`);
   await runSceneBuild(root, log);
 
   // vite: JS/CSS/шрифты в static/ (outDir очищается)
@@ -184,11 +191,18 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
   if (!entry) throw new Error('vite: в манифесте нет src/main.ts');
   rmSync(join(outDir, '.vite'), { recursive: true, force: true });
 
+  // Превью: модель дрона — встроенный glTF JSON (артефакт claude.ai не отдаёт .glb)
+  const content: Content = preview
+    ? { ...source, drone: { ...source.drone, model: { ...source.drone.model, src: previewDroneModel(root, outDir, source.drone.model.src) } } }
+    : source;
   const poster = skyPoster(root, content, outDir, config.base, preview) ?? (await photoPoster(root, content, outDir, config.base, preview));
   log(poster ? `✔ фон: постер ${poster.src}` : '✔ фон: постера нет — CSS-градиент неба (сцена нарисует небо)');
   const stills = await droneStills(root, outDir, config.base);
-  copyModels(root, outDir);
-  if (!existsSync(join(root, content.drone.model.src))) log(`! ${content.drone.model.src} не найден — сцена должна это пережить`);
+  copyModels(root, outDir, preview);
+  if (!existsSync(join(root, source.drone.model.src))) log(`! ${source.drone.model.src} не найден — сцена должна это пережить`);
+  const exhibits = await projectMedia(content, { root, outDir, base: config.base, preview, warn: log });
+  const withModel = Object.values(exhibits).filter((x) => x.model).length;
+  log(`✔ витрина: ${Object.keys(exhibits).length} проектов с моделью в project.json, файлов моделей: ${withModel}${preview ? ' (как .gltf.json)' : ''}`);
 
   const fonts = (entry.assets ?? []).filter((a) => /commissioner-(latin|cyrillic)-standard.*\.woff2$/.test(basename(a)));
   const assets: RenderContext['assets'] = {
@@ -197,6 +211,7 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
     preload: fonts.map((f) => ({ href: config.base + f, as: 'font' as const, type: 'font/woff2' })),
     poster,
     stills,
+    exhibits,
   };
   const ctx: RenderContext = { content, config, assets, lang: 'ru', route: 'home', preview };
 

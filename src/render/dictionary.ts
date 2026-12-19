@@ -4,7 +4,9 @@
  * по атрибутам data-i18n без перезагрузки.
  */
 import type { Content } from '../content/content.ts';
+import { leadOf } from '../content/projects.ts';
 import { LANGS, type Lang, type Localized, STATUSES, UI_KEYS } from '../content/schema.ts';
+import { splitPair } from '../shared/text.ts';
 
 export type Dict = Record<string, string>;
 export type Dictionaries = Record<Lang, Dict>;
@@ -31,7 +33,12 @@ export function buildDictionaries({ site, drone, projects }: Content): Dictionar
       s.body.forEach((b, i) => put(`${k}.body.${i}`, b));
       s.items.forEach((b, i) => put(`${k}.items.${i}`, b));
       if (s.org) put(`${k}.org`, s.org);
-      s.groups.forEach((g, i) => { put(`${k}.groups.${i}.label`, g.label); put(`${k}.groups.${i}.value`, g.value); });
+      s.groups.forEach((g, i) => {
+        put(`${k}.groups.${i}.label`, g.label);
+        put(`${k}.groups.${i}.value`, g.value);
+        // короткие части значения (теги навыков) — только если на обоих языках их поровну
+        splitPair(g.value.ru, g.value.en)?.[lang].forEach((part, j) => { d[`${k}.groups.${i}.part.${j}`] = part; });
+      });
       s.entries.forEach((e, i) => {
         put(`${k}.entries.${i}.title`, e.title);
         if (e.period) put(`${k}.entries.${i}.period`, e.period);
@@ -55,6 +62,7 @@ export function buildDictionaries({ site, drone, projects }: Content): Dictionar
     for (const p of projects) {
       put(`project.${p.slug}.title`, p.title);
       put(`project.${p.slug}.summary`, p.summary);
+      d[`project.${p.slug}.lead`] = leadOf(p, lang);
       p.links.forEach((l, i) => put(`project.${p.slug}.link.${i}`, l.label));
       d[`project.${p.slug}.reposCount`] = site.ui.reposCount[lang].replace('{n}', String(p.links.length));
     }

@@ -61,6 +61,8 @@ src/main.ts (клиент) ─ client/i18n.ts + lang-transition.ts — язык 
                      ─ client/preloader.ts — лог UART по реальным событиям загрузки
                      ─ client/reveal.ts — «набегающий поток» (SplitText), плашки со своего края
                      ─ client/pointer.ts, nav.ts, disclosure.ts, drone-ui.ts
+                     ─ client/showcase.ts — витрина проектов: прогресс секций (--p), состояние моделей
+                     ─ client/motion-prefs.ts — «Включить анимацию» / «Пауза анимации» (R31)
                      ─ ленивая сцена src/scene/index.ts по контракту client/scene-contract.ts
 ```
 
@@ -101,6 +103,36 @@ src/main.ts (клиент) ─ client/i18n.ts + lang-transition.ts — язык 
 - **Бандлы** — `dist/static/`, файлы сайта — `dist/assets/{models,images/sky}/`. В `dist` не попадают
   `assets/models/archive/` и исходные PNG-рендеры (3Д-ФС1/2), фото Bliss и шрифты v2.
 
+## Витрина проектов на главной (R29–R31)
+
+Раздел «Проекты» = заголовок → по секции-«пину» на каждый `featured`-проект → компактный индекс «Все проекты»
+(все 11, без описаний; на полной сборке заголовок индекса — ссылка на страницу проектов).
+
+```
+<article class="exhibit exhibit--text-left|right" id="project-<slug>" data-exhibit="<slug>" data-side="1|-1"
+         data-model-state="pending|missing|none → loading|ready|failed" style="--exhibit-h:180">   высота 180svh
+  <div class="exhibit__frame">                position: sticky; top: 0; height: 100svh
+    <div data-exhibit-stage aria-hidden>      область модели напротив текста; внутри img render-hero/exploded (lazy, с размерами)
+    <div class="exhibit__copy"> плашка: h3 (Commissioner 12°), одна строка-суть, статус-огонь + теги,
+                                «Репозиторий ↗» (несколько ссылок — по кнопке; нет — «Репозиторий скоро»), «Модель временная»
+    <div class="exhibit__rail">               шкала прогресса (scaleX(var(--p)))
+```
+
+- Высота пина — `EXHIBIT_HEIGHT_SVH` в `src/render/pages.ts` (CSS-переменная `--exhibit-h`).
+- `src/client/showcase.ts`: ScrollTrigger на каждую секцию → `--p` (0…1) и `.is-exploded` (общий вид → разнесённый
+  у запасных кадров), события видимости; сцене — `ctx.showcase.items[]` (контракт v3).
+- Модель рисует сцена на своём холсте в прямоугольнике `stage`; когда сообщит `ctx.report.exhibit(slug, 'ready')`,
+  запасные кадры гаснут. Без сцены, без WebGL, при reduced motion или «паузе» без `setPaused` — кадры остаются.
+- Модели и рендеры: `project.json → model` (см. `content/projects/_template/README.md`); сборка —
+  `scripts/lib/project-media.ts` (нет файла — предупреждение, не ошибка; PNG → WebP 1200 px).
+- Строка-суть: `project.json → lead` или первое предложение `summary` (ключ словаря `project.<slug>.lead`).
+- **Движение (R31)**: при `prefers-reduced-motion` сайт статичен, но внизу слева кнопка «Включить анимацию»
+  (`localStorage motion.enabled`; сцена: `api.enableMotion()` или повторный `mount()` с `reduced: false`;
+  классы `html.motion-enabled` / `html.motion-reduced` ставит ещё встроенный скрипт в `<head>`).
+  Иначе — «Пауза анимации» (`motion.paused`, `aria-pressed`): `html.motion-paused` останавливает CSS-анимации,
+  сцене — событие `motionpause` и `api.setPaused()`; если метода нет, страница перестаёт вызывать её тики.
+- Навыки — теги (части строки значения по «,» и «;», только если на обоих языках их поровну), обязанности — строки.
+
 ## Превью для владельца (артефакт claude.ai)
 
 ```bash
@@ -109,8 +141,10 @@ npm run build:preview      # → dist-preview/, в конце — проверк
 
 Ограничения песочницы claude.ai учтены: только свои файлы по относительным путям (`./static/…`, `./assets/…`),
 без внешних запросов (внешние — только ссылки-переходы на github.com, gitflic.ru, t.me и mailto), без AVIF,
-без загрузок (PDF в превью нет), без service worker, адрес не меняется (`pushState` не вызывается). «Все проекты»
-раскрываются на месте, «Авторы и лицензии» — панель в подвале. Публиковать папку `dist-preview/` целиком
+без загрузок (PDF в превью нет), без service worker, адрес не меняется (`pushState` не вызывается). Все проекты —
+компактный индекс на главной, «Авторы и лицензии» — панель в подвале. **Модели** (дрон и витрина): артефакт не
+отдаёт `.glb`, поэтому превью-сборка пишет их как `*.gltf.json` (glTF JSON с буферами в data:URI, `scripts/lib/gltf.ts`)
+и сама подставляет эти пути в site-data; `.glb` в `dist-preview` не копируются. Проверка превью смотрит и модели из site-data. Публиковать папку `dist-preview/` целиком
 (index.html + static/ + assets/ + favicon.svg).
 
 ## Добавить проект

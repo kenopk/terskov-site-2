@@ -1,6 +1,8 @@
 /**
  * Контракт между страницей (full-stack: src/main.ts, src/client/*) и сценой
- * (src/scene/ — зона разработчика сцены). Версия контракта: 2 (КТ2, 2026-12-19).
+ * (src/scene/ — зона разработчика сцены). Версия контракта: 3 (витрина проектов R29–R31, 2026-12-19).
+ * v3 добавляет к v2 (всё прежнее без изменений): ctx.showcase, ctx.report.exhibit, ctx.motion.{systemReduced, paused},
+ * события 'showcase' и 'motionpause', необязательные SceneApi.enableMotion / setPaused.
  *
  * Сцена экспортирует из src/scene/index.ts функцию `mount(ctx: SceneContext): SceneApi | Promise<SceneApi>`.
  * Пока файла нет, main.ts её не загружает (import.meta.glob пуст) — страница работает без сцены:
@@ -70,6 +72,44 @@ export interface ScrollState {
   limit: number;
 }
 
+/**
+ * Секция-витрина главного проекта (R29/R30). Разметка — src/render/pages.ts → exhibit():
+ *   <article data-exhibit="<slug>" id="project-<slug>">  высота var(--exhibit-h)·svh (≈180), задаёт длину «пина»
+ *     <div class="exhibit__frame">                       position: sticky; top: 0; height: 100svh — кадр на экран
+ *       <div data-exhibit-stage>                         область модели (половина кадра напротив текста); тут же
+ *                                                         запасные кадры render-hero/exploded (img), пока модель не 'ready'
+ *       <div class="exhibit__copy">                       плашка: название, суть, статус и теги, «Репозиторий ↗», «Модель временная»
+ *       <div class="exhibit__rail">                       шкала прогресса (CSS var --p)
+ * Сцена рисует модель на своём фиксированном холсте в прямоугольнике stage.getBoundingClientRect()
+ * (мерить в тике или на resize/scroll): появление при входе кадра, вращение по прогрессу, разнесённый вид
+ * в середине, подписи частей — в ctx.layer, сборка обратно к концу. Текста от сцены не требуется.
+ */
+export interface ShowcaseItem {
+  slug: string;
+  /** <article data-exhibit> */
+  el: HTMLElement;
+  /** Липкий кадр на экран (.exhibit__frame) */
+  frame: HTMLElement;
+  /** Область модели в кадре ([data-exhibit-stage]) */
+  stage: HTMLElement;
+  /** Где модель: 1 — справа (текст слева), −1 — слева (текст справа); чередуется */
+  side: -1 | 1;
+  /** Модель: url уже с базовым путём (в превью — *.gltf.json, встроенный glTF JSON); null — файла нет (нейтральная заглушка) */
+  model: { url: string; temporary: boolean } | null;
+  /**
+   * Прогресс «пина» 0…1: 0 — верх секции у верха окна (кадр закрепился), 1 — кадр открепляется.
+   * До входа < 0 не бывает: значение зажато; для подлёта используйте enter().
+   */
+  progress(): number;
+  /** Вход кадра снизу 0…1 (0 — верх секции у низа окна, 1 — у верха) — для появления модели до пина */
+  enter(): number;
+  /** Кадр хотя бы частично на экране */
+  visible(): boolean;
+}
+
+/** Состояние модели проекта: страница по нему прячет запасной кадр ('ready') или оставляет его ('failed'). */
+export type ExhibitState = 'loading' | 'ready' | 'failed';
+
 export interface SceneEvents {
   /** Прелоадер закончил: можно начинать подлёт. skipped — пропущен пользователем. */
   handover: { skipped: boolean };
@@ -85,11 +125,15 @@ export interface SceneEvents {
   visibility: { hidden: boolean };
   /** Размер окна изменился (после перерасчёта раскладки) */
   resize: { width: number; height: number };
+  /** Кадр витрины проекта стал видимым / ушёл с экрана (v3) */
+  showcase: { slug: string; active: boolean };
+  /** Пользователь нажал «Пауза анимации» / снял паузу (v3, R31). Без setPaused страница сама замораживает тики сцены. */
+  motionpause: { paused: boolean };
 }
 
 export interface SceneContext {
-  /** Версия контракта */
-  version: 2;
+  /** Версия контракта (страница отдаёт 3; поля v3 помечены «v3» и необязательны для совместимости с тестами v2) */
+  version: 2 | 3;
   data: SiteData;
   /** Текущий язык (меняется без перезагрузки) */
   getLang(): Lang;
@@ -116,6 +160,9 @@ export interface SceneContext {
     droneX: Record<SectionId, -1 | 0 | 1>;
   };
 
+  /** Витрина проектов главной (v3, R29) — в порядке на странице */
+  showcase?: { items: ShowcaseItem[] };
+
   callouts: {
     /** <dl data-scene-callouts> внутри figure героя — всегда в DOM (a11y-v2) */
     root: HTMLElement;
@@ -125,8 +172,12 @@ export interface SceneContext {
   };
 
   motion: {
-    /** prefers-reduced-motion: reduce */
+    /** Итог: система просит меньше движения И пользователь не нажал «Включить анимацию» (R31) */
     reduced: boolean;
+    /** prefers-reduced-motion: reduce — как в системе (v3) */
+    systemReduced?: boolean;
+    /** Пауза анимации включена (запомненный выбор, v3) */
+    paused?: boolean;
     /** pointer: fine и hover: hover */
     finePointer: boolean;
     /** Первый заход в сессии (sessionStorage 'drone.closeup.seen' не стоит) */
@@ -161,6 +212,8 @@ export interface SceneContext {
     state(state: DroneState): void;
     /** Сцена готова показывать кадр (первый кадр отрисован) — страница уберёт постер под холстом */
     firstFrame(): void;
+    /** Состояние модели проекта витрины (v3): 'ready' — страница гасит запасной кадр, 'failed' — оставляет */
+    exhibit?(slug: string, state: ExhibitState): void;
   };
 }
 
@@ -171,6 +224,18 @@ export interface SceneApi {
   release(): void;
   /** Освободить ресурсы (не вызывается при смене языка) */
   destroy?(): void;
+  /**
+   * v3, R31: кнопка «Включить анимацию» (сцена была в статичном режиме из-за reduced motion).
+   * Перейти в полный режим без перезагрузки. Если метода нет (или mount вернул void), страница
+   * вызывает mount() ещё раз с ctx.motion.reduced = false.
+   */
+  enableMotion?(): void | Promise<void>;
+  /**
+   * v3, R31: «Пауза анимации». paused — остановить самодвижение (облака, покачивание, автоповорот);
+   * движение от прокрутки — на усмотрение сцены. Если метода нет, страница перестаёт вызывать тики
+   * сцены (кадр замирает) и показывает запасные кадры витрины.
+   */
+  setPaused?(paused: boolean): void;
 }
 
 export interface SceneModule {

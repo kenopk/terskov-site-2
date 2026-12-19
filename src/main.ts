@@ -20,7 +20,9 @@ import { initNav } from './client/nav.ts';
 import { initPointer } from './client/pointer.ts';
 import { type Preloader, startPreloader } from './client/preloader.ts';
 import { armReveals, flowLines, heroEntrance, initReveals } from './client/reveal.ts';
-import type { SceneContext, SceneEvents, SceneModule } from './client/scene-contract.ts';
+import { initMotionControls, readMotionPrefs } from './client/motion-prefs.ts';
+import type { SceneApi, SceneContext, SceneEvents, SceneModule } from './client/scene-contract.ts';
+import { initShowcase } from './client/showcase.ts';
 import { initScroll } from './client/scroll.ts';
 import { readSiteData } from './client/site-data.ts';
 import { SECTION_LAYOUT } from './shared/layout.ts';
@@ -31,7 +33,9 @@ for (const [name, path] of Object.entries(CURVES)) CustomEase.create(name, path)
 const root = document.documentElement;
 root.classList.add('js');
 const data = readSiteData();
-const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// R31: итог = система просит меньше движения И пользователь не нажал «Включить анимацию»
+const motionPrefs = readMotionPrefs();
+const reduced = motionPrefs.reduced;
 const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const live = document.querySelector<HTMLElement>('[data-live]');
 const announce = (text: string) => {
@@ -100,6 +104,35 @@ function boot() {
     })
     : null;
   const report = (name: PreloaderEvent, vars?: Record<string, string | number>) => preloader?.event(name, vars);
+  const assetUrl = (path: string) => d.base + path;
+
+  // витрина проектов (R29): прогресс секций для сцены и CSS, состояние моделей
+  const showcase = initShowcase({
+    models: d.showcase ?? [],
+    assetUrl,
+    onActive: (slug, active) => events.emit('showcase', { slug, active }),
+  });
+
+  // R31: «Включить анимацию» / «Пауза анимации»
+  let sceneApi: SceneApi | null = null;
+  let paused = motionPrefs.paused && !reduced;
+  let remount: (() => void) | null = null;
+  initMotionControls({
+    prefs: motionPrefs,
+    t: (k) => i18n.t(k),
+    onEnable: () => {
+      if (sceneApi?.enableMotion) void sceneApi.enableMotion();
+      else remount?.();
+    },
+    onPause: (p) => {
+      paused = p;
+      events.emit('motionpause', { paused: p });
+      if (sceneApi?.setPaused) sceneApi.setPaused(p);
+      // сцена без setPaused: её тики не вызываются (кадр замирает), витрина — на запасных кадрах
+      else root.classList.toggle('scene-frozen', p);
+    },
+  });
+  if (paused) root.classList.add('scene-frozen');
 
   // события загрузки — в момент, когда они случились
   report('content');
@@ -156,6 +189,9 @@ function boot() {
     drone?.fallback();
     return;
   }
+  // тики сцены через обёртку: пауза без setPaused сцены просто не вызывает их
+  const wrapped = new Map<(t: number, dt: number, f: number) => void, (t: number, dt: number, f: number) => void>();
+  const frozen = () => paused && !sceneApi?.setPaused;
 
   const sections: Partial<Record<SectionId, HTMLElement>> = {};
   for (const id of d.sections) {
@@ -165,11 +201,11 @@ function boot() {
   let firstVisit = true;
   try { firstVisit = !sessionStorage.getItem('drone.closeup.seen'); } catch { /* песочница */ }
   const ctx: SceneContext = {
-    version: 2,
+    version: 3,
     data: d,
     getLang: () => i18n.lang,
     t: (k) => i18n.t(k),
-    assetUrl: (path) => d.base + path,
+    assetUrl,
     canvasHost: document.querySelector<HTMLElement>('[data-scene-mount]')!,
     mountEl: document.querySelector<HTMLElement>('[data-scene-mount]')!,
     layer: document.querySelector<HTMLElement>('[data-scene-layer]')!,
@@ -179,14 +215,27 @@ function boot() {
       sections,
       droneX: Object.fromEntries(Object.entries(SECTION_LAYOUT).map(([k, v]) => [k, v.droneX])) as SceneContext['layout']['droneX'],
     },
+    showcase: { items: showcase.items },
     callouts: { root: drone.root, items: drone.items, setMode: drone.setMode },
     motion: {
       reduced,
+      systemReduced: motionPrefs.systemReduced,
+      paused,
       finePointer: fine,
       firstVisit,
       openedAtTop: !location.hash && window.scrollY < 0.25 * window.innerHeight,
     },
-    ticker: { add: (fn) => gsap.ticker.add(fn), remove: (fn) => gsap.ticker.remove(fn) },
+    ticker: {
+      add: (fn) => {
+        const w = (t: number, dt: number, f: number) => { if (!frozen()) fn(t, dt, f); };
+        wrapped.set(fn, w);
+        gsap.ticker.add(w);
+      },
+      remove: (fn) => {
+        const w = wrapped.get(fn);
+        if (w) { gsap.ticker.remove(w); wrapped.delete(fn); }
+      },
+    },
     getScroll: scroll.getScroll,
     on: (type, fn) => events.on(type, fn),
     handover,
@@ -198,32 +247,35 @@ function boot() {
         if (s === 'closeup') { try { sessionStorage.setItem('drone.closeup.seen', '1'); } catch { /* песочница */ } }
       },
       firstFrame: () => root.classList.add('scene-ready'),
+      exhibit: (slug, state) => showcase.setState(slug, state),
     },
   };
 
-  loadScene()
-    .then((m) => m.mount(ctx))
-    .then((api) => { if (api) drone.attach(api); })
+  const mount = (c: SceneContext) => loadScene()
+    .then((m) => m.mount(c))
+    .then((api) => {
+      if (!api) return;
+      sceneApi = api;
+      drone.attach(api);
+      if (api.setPaused) { root.classList.remove('scene-frozen'); if (paused) api.setPaused(true); }
+    })
     .catch((err) => {
       console.error('scene:', err);
       report('webgl_fail');
       drone.fallback();
     });
+  void mount(ctx);
+  // «Включить анимацию», а сцена в статичном режиме без enableMotion: запустить её заново без reduced
+  remount = () => {
+    sceneApi?.destroy?.();
+    sceneApi = null;
+    drone.reset();
+    void mount({ ...ctx, motion: { ...ctx.motion, reduced: false, paused: false } });
+  };
 }
 
-/** Превью-артефакт: «Все проекты» раскрываются на месте, «Авторы» — панель в подвале. */
+/** Превью-артефакт: «Авторы» — панель в подвале (все проекты — компактный индекс на главной). */
 function initPreviewExtras(scrollTo: (t: HTMLElement) => void) {
-  const more = document.querySelector<HTMLButtonElement>('[data-reveal-projects]');
-  more?.addEventListener('click', () => {
-    const extra = [...document.querySelectorAll<HTMLElement>('.project[data-extra]')];
-    extra.forEach((el) => { el.hidden = false; el.classList.add('is-in'); });
-    more.closest('p')?.remove();
-    if (extra[0]) {
-      extra[0].querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true });
-      if (!reduced) gsap.fromTo(extra, { x: -24, opacity: 0 }, { x: 0, opacity: 1, duration: 0.6, ease: 'gust', stagger: 0.05, clearProps: 'transform' });
-      ScrollTrigger.refresh();
-    }
-  });
   const credits = document.querySelector<HTMLButtonElement>('[data-disclosure="credits"]');
   credits?.addEventListener('click', () => {
     if (credits.getAttribute('aria-expanded') !== 'true') return;

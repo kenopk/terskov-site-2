@@ -12,7 +12,9 @@ const ELEMENT_ARRAY_BUFFER = 34963;
 
 // quantizeNormals: нормали пишутся как нормализованные int8 (KHR_mesh_quantization, Three.js читает без декодера);
 // позиции остаются float32, трансформы узлов не меняются (оси вращения винтов и рулей сохраняются).
-export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/model', quantizeNormals = false } = {}) {
+// quantizePositions: позиции — нормализованные int16 (KHR_mesh_quantization); сетка узла переносится в дочерний узел
+// «<имя>_geo» с равномерным масштабом S (деквантование), сам узел остаётся с единичным масштабом.
+export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/model', quantizeNormals = false, quantizePositions = false } = {}) {
   const chunks = [];
   let byteLength = 0;
   const bufferViews = [];
@@ -76,6 +78,24 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
     return accessors.length - 1;
   }
 
+  function posI16Accessor(arr, S) {
+    const n = arr.length / 3;
+    const out = new Int16Array(n * 4); // шаг 8 байт
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i++)
+      for (let k = 0; k < 3; k++) {
+        const q = Math.max(-32767, Math.min(32767, Math.round((arr[i * 3 + k] / S) * 32767)));
+        out[i * 4 + k] = q;
+        const v = q;
+        min[k] = Math.min(min[k], v);
+        max[k] = Math.max(max[k], v);
+      }
+    const view = pushView(out, ARRAY_BUFFER, 8);
+    accessors.push({ bufferView: view, componentType: 5122, normalized: true, count: n, type: 'VEC3', min, max });
+    return accessors.length - 1;
+  }
+
   function indexAccessor(idx, vertexCount) {
     const typed = vertexCount < 65536 ? new Uint16Array(idx) : new Uint32Array(idx);
     const view = pushView(typed, ELEMENT_ARRAY_BUFFER);
@@ -97,8 +117,18 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
     if (n.extras) out.extras = n.extras;
     const index = nodes.length;
     nodes.push(out);
+    let target = out; // узел, которому достаётся сетка
+    let S = 1;
+    if (quantizePositions && n.mesh && n.mesh.length) {
+      let mx = 0;
+      for (const { geometry } of n.mesh) for (const v of geometry.getAttribute('position').array) mx = Math.max(mx, Math.abs(v));
+      S = Math.fround(mx > 0 ? mx * 1.0001 : 1);
+      target = { name: `${n.name}_geo`, scale: [S, S, S] };
+      nodes.push(target);
+      out.children = [nodes.length - 1];
+    }
     if (n.meshKey && meshByKey.has(n.meshKey)) {
-      out.mesh = meshByKey.get(n.meshKey); // одинаковые части (моторы, винты) делят одну сетку
+      target.mesh = meshByKey.get(n.meshKey); // одинаковые части (моторы, винты) делят одну сетку
     } else if (n.mesh && n.mesh.length) {
       const primitives = n.mesh.map(({ geometry, material }) => {
         const pos = geometry.getAttribute('position');
@@ -108,7 +138,7 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
         if (mi === undefined) throw new Error(`${n.name}: unknown material ${material}`);
         return {
           attributes: {
-            POSITION: vecAccessor(Array.from(pos.array), true),
+            POSITION: quantizePositions ? posI16Accessor(Array.from(pos.array), S) : vecAccessor(Array.from(pos.array), true),
             NORMAL: quantizeNormals ? normalI8Accessor(Array.from(nor.array)) : vecAccessor(Array.from(nor.array), false),
           },
           indices: indexAccessor(Array.from(geometry.index.array), pos.count),
@@ -117,10 +147,10 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
         };
       });
       meshes.push({ name: n.meshKey ?? n.name, primitives });
-      out.mesh = meshes.length - 1;
-      if (n.meshKey) meshByKey.set(n.meshKey, out.mesh);
+      target.mesh = meshes.length - 1;
+      if (n.meshKey) meshByKey.set(n.meshKey, target.mesh);
     }
-    if (n.children && n.children.length) out.children = n.children.map(addNode);
+    if (n.children && n.children.length) out.children = [...(out.children ?? []), ...n.children.map(addNode)];
     return index;
   }
 
@@ -128,7 +158,7 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
 
   const json = {
     asset: { version: '2.0', generator },
-    ...(quantizeNormals ? { extensionsUsed: ['KHR_mesh_quantization'], extensionsRequired: ['KHR_mesh_quantization'] } : {}),
+    ...(quantizeNormals || quantizePositions ? { extensionsUsed: ['KHR_mesh_quantization'], extensionsRequired: ['KHR_mesh_quantization'] } : {}),
     scene: 0,
     scenes: [{ name: 'Scene', nodes: [rootIndex] }],
     nodes,
@@ -144,6 +174,7 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
       };
       if (m.alphaMode && m.alphaMode !== 'OPAQUE') out.alphaMode = m.alphaMode;
       if (m.doubleSided) out.doubleSided = true;
+      if (m.emissive) out.emissiveFactor = m.emissive;
       if (m.extras) out.extras = m.extras;
       return out;
     }),

@@ -25,5 +25,9 @@
     }
   ],
   "order": 20,
-  "featured": true
+  "featured": true,
+  "model": {
+    "src": "assets/models/projects/card-access/model.glb",
+    "temporary": true
+  }
 }

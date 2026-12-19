@@ -24,5 +24,9 @@
     }
   ],
   "order": 30,
-  "featured": true
+  "featured": true,
+  "model": {
+    "src": "assets/models/projects/qt-circuit-simulator/model.glb",
+    "temporary": true
+  }
 }
