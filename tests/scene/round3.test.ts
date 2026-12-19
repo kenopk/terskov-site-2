@@ -63,15 +63,22 @@ describe('R40: устойчиво низкий fps → статичный', () =
     }
     return out;
   };
-  it('15 кадров/с: сначала нижняя ступень, затем (≈ 4 с на ней) — статичный', () => {
+  it('Ф1: 15 кадров/с — глубже по лестнице, на нижней ступени статики нет (15 > 12)', () => {
     const w = new LowFpsWatch();
-    // первые 3 с не считаются, ещё ≈ 4 с — нижняя ступень
+    // первые 3 с не считаются, ещё ≈ 4 с — глубже
     expect(feed(w, 66, 6.5, false)).toEqual([]);
-    expect(feed(w, 66, 1.5, false)).toEqual(['to-bottom']);
-    expect(feed(w, 66, 3, true)).toEqual([]);
-    expect(feed(w, 66, 1.5, true)).toEqual(['static']);
-    // больше не срабатывает
-    expect(feed(w, 66, 10, true)).toEqual([]);
+    expect(feed(w, 66, 1.5, false)).toEqual(['deeper']);
+    expect(feed(w, 66, 30, true)).toEqual([]);
+  });
+  it('Ф1: 8 кадров/с на нижней ступени дольше 6 с — статичный, один раз', () => {
+    const w = new LowFpsWatch();
+    expect(feed(w, 125, 8.5, true)).toEqual([]);
+    expect(feed(w, 125, 1.5, true)).toEqual(['static']);
+    expect(feed(w, 125, 10, true)).toEqual([]);
+  });
+  it('Ф1: noStatic (анимацию вернули после авто-статики) — статики нет никогда', () => {
+    const w = new LowFpsWatch({ noStatic: true });
+    expect(feed(w, 125, 60, true)).toEqual([]);
   });
   it('30 кадров/с, скрытая вкладка, паузы > 250 мс и редкие рывки — не срабатывает', () => {
     const w = new LowFpsWatch();

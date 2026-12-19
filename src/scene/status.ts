@@ -39,12 +39,41 @@ export interface SceneStatus {
   /** уровень снижения качества по fps (0 — без снижения) */
   qualityLevel: number;
   /** R38: текущее качество — pixelRatio, доля разрешения неба, небо раз в N кадров, fps окна замера (передний план) */
-  q?: { dpr: number; sky: number; skyEvery: number; fps: number };
+  q?: { dpr: number; sky: number; skyEvery: number; fps: number; fx?: number };
+  /** Ф1: сцена не уйдёт в статичный режим сама (посетитель вернул анимацию после авто-статики в этом сеансе) */
+  keepAlive?: boolean;
   /** состояние моделей витрины по slug */
   showcase: Record<string, string>;
   /** модель дрона: loading | ready | failed */
   drone: string;
   events: SceneStatusEvent[];
+}
+
+/** Ф1: ключ sessionStorage — посетитель вернул анимацию после авто-статики (низкий fps) */
+export const KEEP_ALIVE_KEY = 'scene.keepAlive';
+/** Ф1: ключ sessionStorage — сцена в этом сеансе сама уходила в статичный режим по низкому fps */
+export const LOW_FPS_KEY = 'scene.lowFps';
+
+/**
+ * Ф1: повторный mount после авто-статики по низкому fps («Продолжить анимацию» / «Включить анимацию») —
+ * значит, посетитель хочет 3D: до конца сеанса сцена сама не выключается. Запоминается в sessionStorage.
+ */
+export function resolveKeepAlive(prev: { status: SceneStatusName; reason: FailReason } | null, store: Pick<Storage, 'getItem' | 'setItem'> | null): boolean {
+  let keep = false;
+  try {
+    keep = store?.getItem(KEEP_ALIVE_KEY) === '1';
+  } catch {
+    keep = false;
+  }
+  if (!keep && prev && prev.status === 'static' && prev.reason === 'low-fps') {
+    keep = true;
+    try {
+      store?.setItem(KEEP_ALIVE_KEY, '1');
+    } catch {
+      /* песочница */
+    }
+  }
+  return keep;
 }
 
 type Win = typeof globalThis & { __scene?: SceneStatus };
@@ -92,7 +121,7 @@ export class StatusBoard {
     this.render();
   }
 
-  patch(p: Partial<Pick<SceneStatus, 'mode' | 'profile' | 'quality' | 'qualityLevel' | 'drone' | 'q'>>): void {
+  patch(p: Partial<Pick<SceneStatus, 'mode' | 'profile' | 'quality' | 'qualityLevel' | 'drone' | 'q' | 'keepAlive'>>): void {
     Object.assign(this.s, p);
     this.render();
   }

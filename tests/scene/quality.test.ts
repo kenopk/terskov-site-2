@@ -45,7 +45,10 @@ describe('QualityGovernor', () => {
     const g = new QualityGovernor(opts);
     const ch = feed(g, 33, 2000);
     expect(ch[0]).toBe('1.5/0.4/1');
-    expect(g.exhausted).toBe(true);
+    // Ф1: сам регулятор останавливается на нижней ступени основной лестницы (30 кадров/с — не повод для render scale)
+    expect(g.atBaseBottom).toBe(true);
+    expect(g.deep).toBe(false);
+    expect(g.exhausted).toBe(false);
   });
   it('паузы > 100 мс (троттлинг фонового окна, GC) и скрытая вкладка не считаются', () => {
     const g = new QualityGovernor(opts);

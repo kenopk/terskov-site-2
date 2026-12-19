@@ -10,16 +10,37 @@
  * шаг вверх. Плюс «проба»: если 15 с на сниженном уровне снижать нечего (среднее ≤ порога), шаг вверх всё равно —
  * просадка вернёт обратно. Не выше стартового уровня; если после возврата снова медленно — следующий возврат
  * и проба ждут вдвое дольше (5 → 10 → 20 с…, проба 15 → 30 → 60 с).
- * Чистая логика (tests/scene/quality.test.ts).
+ *
+ * Ф1 (финальная приёмка, Intel UHD 610, 1920×1056, dpr 1, 17 fps): под основной лестницей — «глубокий ярус»
+ * (deepLadder): профиль lite на десктопе (небо 0,25, меньше шагов облаков, без следов; панели без размытия —
+ * класс is-lowfx), небо через кадр, затем render scale 0,8 → 0,7 → 0,6 (pixelRatio < 1: холст меньше, CSS
+ * растягивает его на окно), небо 0,2 CSS-пикселя раз в 3 кадра, без тени дрона и с редкой пересборкой
+ * окружения. В глубокий ярус регулятор сам не спускается (его порог — 50 кадров/с, это не повод мылить
+ * картинку на нормальном ПК): туда переводит LowFpsWatch при fps < 24 дольше 4 с. Внутри яруса шаги вниз —
+ * при fps < 24, вверх — при запасе (≥ 28 кадров/с), выход из яруса — по обычному порогу.
+ * Чистая логика (tests/scene/quality.test.ts, tests/scene/quality-deep.test.ts).
  */
 export interface QualityState {
+  /** pixelRatio рендерера; < 1 — render scale (холст меньше окна, растяжка CSS) */
   dpr: number;
   /** доля разрешения холста для неба */
   skyScale: number;
   /** небо пересчитывается раз в N кадров (между ними — растяжка прошлого кадра) */
   skyEvery: number;
   level: number;
+  /**
+   * Ф1: эффекты. 0 — полные; 1 — облегчённые (как профиль lite: цель неба ≤ 640 px, 18 шагов облаков, без
+   * концевых следов); 2 — минимальные (ещё меньше шагов облаков, без тени дрона, окружение пересобирается реже).
+   */
+  fx?: number;
+  /** Ф1: панели страницы без backdrop-filter (класс is-lowfx на <html>) */
+  lowfx?: boolean;
 }
+
+/** Ф1: шаги марша облаков по уровню эффектов (fx 0 — шагов по умолчанию, без изменения). */
+export const FX_STEPS = { 1: 18, 2: 14 } as const;
+/** Ф1: окружение (PMREM) пересобирается не чаще, с: fx 0–1 — 0,4; fx 2 — 2. */
+export const FX_ENV_GAP = { 0: 0.4, 1: 0.4, 2: 2 } as const;
 
 export interface GovernorOpts {
   dprStart: number;
@@ -38,6 +59,10 @@ export interface GovernorOpts {
   gapMs?: number;
   /** сколько мс запаса до возврата */
   recoverMs?: number;
+  /** Ф1: порог кадра в глубоком ярусе, мс (по умолчанию 1000/24) */
+  deepFrameMs?: number;
+  /** Ф1: без глубокого яруса (старое поведение) */
+  noDeep?: boolean;
   /** проба вверх после стольких мс на сниженном уровне без просадки */
   probeMs?: number;
 }
@@ -87,6 +112,29 @@ export function qualityLadder(dprStart: number, minDpr: number, step: number, de
  */
 export const LITE = { dprMax: 1.5, sky: 0.3, skyLow: 0.25, cloudSteps: 18 } as const;
 
+/**
+ * Ф1: глубокий ярус под основной лестницей. На десктопе — сначала профиль lite (dpr не выше 1, небо 0,25,
+ * эффекты облегчённые), на телефоне (уже lite) — сразу render scale. Дальше render scale 0,8 → 0,7 → 0,6,
+ * небо не мельче 0,2 CSS-пикселя (skyScale — доля холста, поэтому при dpr < 1 доля больше), раз в 2–3 кадра.
+ * Уровни не проставлены (их ставит QualityGovernor).
+ */
+export function deepLadder(fromLite: boolean, baseDpr = 1): QualityState[] {
+  const d = Math.min(1, baseDpr);
+  const css = (dpr: number, c: number) => Math.round(Math.max(0.25, c / dpr) * 100) / 100;
+  const out: QualityState[] = [];
+  if (!fromLite) {
+    out.push({ dpr: d, skyScale: LITE.skyLow, skyEvery: 1, level: 0, fx: 1, lowfx: true });
+    out.push({ dpr: d, skyScale: LITE.skyLow, skyEvery: 2, level: 0, fx: 1, lowfx: true });
+  }
+  out.push({ dpr: 0.8, skyScale: css(0.8, 0.2), skyEvery: 2, level: 0, fx: 2, lowfx: true });
+  out.push({ dpr: 0.7, skyScale: css(0.7, 0.2), skyEvery: 3, level: 0, fx: 2, lowfx: true });
+  out.push({ dpr: DEEP_MIN_DPR, skyScale: css(DEEP_MIN_DPR, 0.2), skyEvery: 3, level: 0, fx: 2, lowfx: true });
+  return out;
+}
+
+/** Ф1: нижний render scale (pixelRatio) глубокого яруса. */
+export const DEEP_MIN_DPR = 0.6;
+
 export function liteLadder(dprStart: number, minDpr = 1): QualityState[] {
   const out: QualityState[] = [];
   let dpr = Math.min(LITE.dprMax, Math.max(minDpr, dprStart));
@@ -103,6 +151,8 @@ export function liteLadder(dprStart: number, minDpr = 1): QualityState[] {
 export class QualityGovernor {
   private readonly o: Required<Omit<GovernorOpts, 'low' | 'desktop' | 'lite'>> & { low: boolean; desktop: boolean; lite: boolean };
   readonly ladder: QualityState[];
+  /** Ф1: индекс первой ступени глубокого яруса (= длина основной лестницы) */
+  readonly deepIdx: number;
   private idx: number;
   private readonly minIdx: number;
   private win: number[] = [];
@@ -119,12 +169,17 @@ export class QualityGovernor {
       gapMs: 100,
       recoverMs: 5000,
       probeMs: 15000,
+      deepFrameMs: 1000 / 24,
+      noDeep: false,
       low: false,
       desktop: false,
       lite: false,
       ...o,
     } as QualityGovernor['o'];
-    this.ladder = o.lite ? liteLadder(o.dprStart, Math.max(1, o.minDpr)) : qualityLadder(o.dprStart, o.minDpr, o.step, Boolean(o.desktop));
+    const base = o.lite ? liteLadder(o.dprStart, Math.max(1, o.minDpr)) : qualityLadder(o.dprStart, o.minDpr, o.step, Boolean(o.desktop));
+    const deep = this.o.noDeep ? [] : deepLadder(Boolean(o.lite), base[base.length - 1]!.dpr);
+    this.deepIdx = base.length;
+    this.ladder = [...base, ...deep].map((s, i) => ({ ...s, fx: s.fx ?? 0, lowfx: s.lowfx ?? false, level: i }));
     if (o.lite) {
       // слабый телефон — сразу dpr 1
       const i = o.low ? this.ladder.findIndex((s) => s.dpr <= 1 + 1e-6) : 0;
@@ -144,8 +199,23 @@ export class QualityGovernor {
     return { ...this.ladder[this.idx]! };
   }
 
+  /** На самой нижней ступени (глубокого яруса). */
   get exhausted(): boolean {
     return this.idx >= this.ladder.length - 1;
+  }
+
+  /** Ф1: на нижней ступени основной лестницы (дальше — только в глубокий ярус, по LowFpsWatch). */
+  get atBaseBottom(): boolean {
+    return this.idx === this.deepIdx - 1;
+  }
+
+  /** Ф1: в глубоком ярусе. */
+  get deep(): boolean {
+    return this.idx >= this.deepIdx;
+  }
+
+  private thrAt(i: number): number {
+    return i >= this.deepIdx ? this.o.deepFrameMs : this.o.frameMsThreshold;
   }
 
   get stats(): GovernorStats {
@@ -162,7 +232,9 @@ export class QualityGovernor {
     if (hidden || !(deltaMs > 0) || deltaMs > this.o.gapMs) return null;
     this.clockMs += deltaMs;
     this.levelMs += deltaMs;
-    const thr = this.o.frameMsThreshold;
+    // Ф1: в глубоком ярусе порог — 24 кадра/с; вверх — по порогу ступени выше (выход из яруса — обычный)
+    const thr = this.thrAt(this.idx);
+    const thrUp = this.thrAt(this.idx - 1);
     this.win.push(deltaMs);
     if (this.win.length > this.o.framesWindow) this.win.shift();
     if (this.cooldownMs > 0) {
@@ -177,7 +249,8 @@ export class QualityGovernor {
     // снижение
     if (mean > thr && median > thr) {
       this.headroomMs = 0;
-      if (this.exhausted) return null;
+      // нижняя ступень, или основная лестница кончилась — в глубокий ярус переводит только LowFpsWatch
+      if (this.exhausted || this.atBaseBottom) return null;
       // откат сразу после возврата — следующий возврат вдвое позже
       if (this.clockMs - this.lastUpAt < this.o.recoverMs * 1.5) {
         this.recoverNeedMs = Math.min(this.recoverNeedMs * 2, 60000);
@@ -188,9 +261,9 @@ export class QualityGovernor {
       return this.state;
     }
     // запас: здоровое окно копит, рывки списывают вдвое (не обнуляют — иначе на 60 Гц возврата не бывает)
-    if (median <= thr * 0.85 && mean <= thr) this.headroomMs += deltaMs;
+    if (median <= thrUp * 0.85 && mean <= thrUp) this.headroomMs += deltaMs;
     else this.headroomMs = Math.max(0, this.headroomMs - 2 * deltaMs);
-    const probe = mean <= thr && this.levelMs >= this.probeNeedMs;
+    const probe = mean <= thrUp && this.levelMs >= this.probeNeedMs;
     if (this.idx > this.minIdx && (this.headroomMs >= this.recoverNeedMs || probe)) {
       this.idx--;
       this.lastUpAt = this.clockMs;
@@ -200,7 +273,18 @@ export class QualityGovernor {
     return null;
   }
 
-  /** R40 (LowFpsWatch): сразу на нижнюю ступень. Возвращает новое состояние или null, если уже там. */
+  /**
+   * Ф1 (LowFpsWatch, fps < 24): глубже — с основной лестницы сразу на первую ступень глубокого яруса
+   * (профиль lite), внутри яруса — на ступень ниже. null — ниже некуда.
+   */
+  deeper(): QualityState | null {
+    if (this.exhausted) return null;
+    this.idx = this.idx < this.deepIdx ? this.deepIdx : this.idx + 1;
+    this.afterChange();
+    return this.state;
+  }
+
+  /** R40: сразу на нижнюю ступень. Возвращает новое состояние или null, если уже там. */
   toBottom(): QualityState | null {
     if (this.exhausted) return null;
     this.idx = this.ladder.length - 1;
@@ -217,10 +301,16 @@ export class QualityGovernor {
 }
 
 export interface LowFpsOpts {
-  /** порог, кадров/с (ниже — «медленно») */
+  /** порог «медленно», кадров/с: ниже — глубже по лестнице */
   fps?: number;
-  /** сколько мс подряд медленно, чтобы сработать */
+  /** сколько мс подряд медленно, чтобы опустить качество */
   holdMs?: number;
+  /** Ф1: порог статичного режима, кадров/с (только на самой нижней ступени) */
+  staticFps?: number;
+  /** Ф1: сколько мс подряд ниже staticFps, чтобы уйти в статичный режим */
+  staticHoldMs?: number;
+  /** Ф1: никогда не уходить в статичный режим (посетитель вернул анимацию после авто-статики) */
+  noStatic?: boolean;
   /** первые мс работы не считаются (компиляция шейдеров, PMREM, загрузка моделей) */
   graceMs?: number;
   /** кадры длиннее — паузы (троттлинг фонового окна), не считаются, мс */
@@ -229,10 +319,12 @@ export interface LowFpsOpts {
   window?: number;
 }
 
-export type LowFpsVerdict = 'ok' | 'to-bottom' | 'static';
+export type LowFpsVerdict = 'ok' | 'deeper' | 'static';
 
 /**
- * R40: устойчиво низкий fps → сначала сразу нижняя ступень качества, а если и там ≥ holdMs медленно — статичный режим.
+ * R40 → Ф1: устойчиво низкий fps.
+ *  - fps < 24 дольше 4 с, а ниже ступени есть → 'deeper' (QualityGovernor.deeper(): профиль lite, render scale…);
+ *  - на самой нижней ступени fps < 12 дольше 6 с → 'static' (один раз; с noStatic — никогда).
  * Счёт только кадров переднего плана (скрытая вкладка и паузы > gapMs не считаются), первые graceMs — не считаются.
  * «Медленно» — среднее окна дольше 1000/fps мс; «быстро» (≥ fps + 2) обнуляет счёт, между — счёт тает вдвое быстрее.
  */
@@ -241,15 +333,27 @@ export class LowFpsWatch {
   private win: number[] = [];
   private clockMs = 0;
   private slowMs = 0;
+  private crawlMs = 0;
   private fired = false;
 
   constructor(o: LowFpsOpts = {}) {
-    this.o = { fps: 24, holdMs: 4000, graceMs: 3000, gapMs: 250, window: 20, ...o };
+    this.o = { fps: 24, holdMs: 4000, staticFps: 12, staticHoldMs: 6000, noStatic: false, graceMs: 3000, gapMs: 300, window: 20, ...o };
   }
 
-  /** сколько мс подряд медленно (для отладки и тестов) */
+  /** сколько мс подряд медленно (< fps) */
   get slow(): number {
     return this.slowMs;
+  }
+
+  /** Ф1: сколько мс подряд на нижней ступени ниже staticFps */
+  get crawl(): number {
+    return this.crawlMs;
+  }
+
+  private static count(acc: number, mean: number, fps: number, d: number): number {
+    if (mean > 1000 / fps) return acc + d;
+    if (mean < 1000 / (fps + 2)) return 0;
+    return Math.max(0, acc - 2 * d);
   }
 
   frame(deltaMs: number, hidden: boolean, atBottom: boolean): LowFpsVerdict {
@@ -259,14 +363,19 @@ export class LowFpsWatch {
     if (this.win.length > this.o.window) this.win.shift();
     if (this.clockMs < this.o.graceMs || this.win.length < this.o.window) return 'ok';
     const mean = this.win.reduce((a, b) => a + b, 0) / this.win.length;
-    if (mean > 1000 / this.o.fps) this.slowMs += deltaMs;
-    else if (mean < 1000 / (this.o.fps + 2)) this.slowMs = 0;
-    else this.slowMs = Math.max(0, this.slowMs - 2 * deltaMs);
-    if (this.slowMs < this.o.holdMs) return 'ok';
-    this.slowMs = 0;
-    this.win = [];
-    if (!atBottom) return 'to-bottom';
+    this.slowMs = LowFpsWatch.count(this.slowMs, mean, this.o.fps, deltaMs);
+    this.crawlMs = atBottom ? LowFpsWatch.count(this.crawlMs, mean, this.o.staticFps, deltaMs) : 0;
+    if (!atBottom) {
+      if (this.slowMs < this.o.holdMs) return 'ok';
+      this.slowMs = 0;
+      this.win = [];
+      return 'deeper';
+    }
+    this.slowMs = Math.min(this.slowMs, this.o.holdMs);
+    if (this.o.noStatic || this.crawlMs < this.o.staticHoldMs) return 'ok';
     this.fired = true;
+    this.crawlMs = 0;
+    this.win = [];
     return 'static';
   }
 }

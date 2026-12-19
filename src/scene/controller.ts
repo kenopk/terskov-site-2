@@ -11,7 +11,7 @@ import { damp, FlightAttitude } from './core/attitude.ts';
 import { Choreographer, chooseJointShift, closeHoldPosition, computeCloseScale, type ChoreoFrame, type ChoreoTokens, type Phase } from './core/choreo.ts';
 import { makeEases } from './core/easing.ts';
 import { autoCloseUpEligible, type Quality, type SceneProfile } from './core/mode.ts';
-import { LowFpsWatch, QualityGovernor } from './core/quality.ts';
+import { LowFpsWatch, QualityGovernor, type QualityState } from './core/quality.ts';
 import { TransitGate } from './core/transit.ts';
 import { avoidOffset } from './core/avoid.ts';
 import { gazeOffsets, LOOK, liveStationPosition, pinWeight } from './core/look.ts';
@@ -25,7 +25,7 @@ import { DebugOverlay } from './debug.ts';
 import { CalloutOverlay, type Rect } from './overlay/callouts.ts';
 import { PartLabels } from './overlay/part-labels.ts';
 import { ShowcaseDirector, type DirectorFrame } from './showcase-director.ts';
-import { StatusBoard, type FailReason } from './status.ts';
+import { LOW_FPS_KEY, StatusBoard, type FailReason } from './status.ts';
 import { SHOWCASE } from './core/showcase.ts';
 import { ShowcaseRig } from './webgl/showcase.ts';
 import { mixPresets, presetFor, type SkyUniforms } from './sky/sky-model.ts';
@@ -37,6 +37,9 @@ const CAM0: V3 = [0, 0, 5];
 const TAN_H = Math.tan((VFOV * Math.PI) / 360);
 const HOVER = droneTokens.hover;
 const FIRST_FRAME_FADE = 0.6;
+/** Ф1: ниже — глубже по лестнице качества (десктоп / профиль lite), кадров/с */
+const LOW_FPS = 24;
+const LOW_FPS_LITE = 20;
 
 
 type Lift = number | 'parked';
@@ -50,6 +53,11 @@ export interface ControllerDeps {
   quality?: Quality;
   /** R40: профиль (lite — телефон/планшет) */
   profile?: SceneProfile;
+  /**
+   * Ф1: посетитель уже вернул анимацию после авто-статики (низкий fps) в этом сеансе — больше не выключаться
+   * самим: качество опускается до нижней ступени, но статичного режима нет.
+   */
+  keepAlive?: boolean;
 }
 
 export async function mountFull(ctx: SceneContext, deps: ControllerDeps = {}): Promise<SceneApi | void> {
@@ -198,9 +206,12 @@ class Controller {
     this.governor = new QualityGovernor({
       dprStart: this.stage.dpr, minDpr: A.minDpr, step: A.step, frameMsThreshold: A.frameMsThreshold,
       framesWindow: this.lite ? 30 : Math.max(45, A.framesWindow), low, desktop, lite: this.lite,
+      // Ф1: глубокий ярус — порог 24 кадра/с (телефон держит 21–23 и выглядит нормально — для lite 20)
+      deepFrameMs: 1000 / (this.lite ? LOW_FPS_LITE : LOW_FPS),
     });
     if ((low || this.lite || this.governor.state.skyScale !== this.stage.skyScale) && this.stage.setQuality) this.stage.setQuality(this.governor.state);
-    this.lowFps = new LowFpsWatch();
+    this.lowFps = new LowFpsWatch({ fps: this.lite ? LOW_FPS_LITE : LOW_FPS, noStatic: Boolean(this.deps.keepAlive) });
+    this.applyFx(this.governor.state);
     this.status.patch({ quality: low ? 'low' : 'high', qualityLevel: this.governor.state.level, q: this.qualitySummary() });
     this.setupShowcase();
     ctx.report.event('webgl');
@@ -527,6 +538,15 @@ class Controller {
       : reason.startsWith('shader') ? 'shader' : reason.startsWith('context lost') ? 'context-lost' : reason.startsWith('exception') ? 'exception' : 'renderer';
     // R40: низкий fps — не ошибка, а переход в статичный режим (рендеры, постер неба)
     this.status.set(kind === 'low-fps' ? 'static' : 'failed', kind, reason);
+    if (kind === 'low-fps') {
+      // Ф1: страница может предложить «Продолжить анимацию» (повторный mount — уже без авто-статики)
+      try {
+        sessionStorage.setItem(LOW_FPS_KEY, '1');
+      } catch {
+        /* песочница */
+      }
+      document.dispatchEvent(new CustomEvent('scene:lowfps', { detail: { reason } }));
+    }
     this.ctx.report.event('webgl_fail');
     this.ctx.report.state('failed');
     for (const it of this.ctx.showcase?.items ?? []) this.ctx.report.exhibit?.(it.slug, 'failed');
@@ -542,6 +562,10 @@ class Controller {
     this.offs.forEach((f) => f());
     this.overlay?.destroy();
     this.labels?.destroy();
+    // Ф2: HUD (уголки, таб «VTOL · модель временная», ярлыки витрины) — тоже уходит, иначе висит над статикой
+    this.hud?.destroy();
+    this.hud = null;
+    if (typeof document !== 'undefined') document.documentElement.classList.remove('is-lowfx');
     this.rig?.dispose();
     this.debug?.destroy();
     this.ctx.callouts.setMode('hidden');
@@ -709,7 +733,8 @@ class Controller {
       // и на каждом переходе секций/проектов, если дрон заметно движется (вираж со следом)
       const on = (att.wP > 0.6 && speed > 4) || (f.phase === 'scroll' && this.transitionW > 0.3 && speed > 1.2) ? 1 : 0;
       this.trailOpacity = damp(this.trailOpacity, on * T.maxOpacity, on ? 1 / T.fadeIn : 1 / T.fadeOut, dt);
-      if (!this.lite) drone.updateTrails(time, this.trailOpacity, T.lifetime);
+      // Ф1: эффекты облегчены (fx ≥ 1) — следы гаснут и больше не рисуются
+      if (!this.lite) drone.updateTrails(time, this.fx >= 1 ? 0 : this.trailOpacity, T.lifetime);
 
       // поток облаков: вперёд к зрителю + против бокового движения дрона
       const fv0 = -vel[0] * 0.55;
@@ -731,7 +756,7 @@ class Controller {
     stage.updateSkyBasis((W < H ? -1.5 : 0) + this.skyPitch, this.skyYaw, this.skyRoll);
     // R42: мягкая тень дрона на облаках (в витрине — слабее: небо размыто и притемнено)
     if (stage.setDroneShadow) {
-      const vis = drone.root.visible && drone.hasModel ? this.droneScale : 0;
+      const vis = drone.root.visible && drone.hasModel && this.fx < 2 ? this.droneScale : 0;
       stage.setDroneShadow(vis > 0.01 ? this.droneScreenRect() : null, vis * (1 - 0.6 * this.mood));
     }
     stage.render();
@@ -923,7 +948,10 @@ class Controller {
     const rect = this.hudDroneW > 0.01 || close ? this.droneScreenRect() : null;
     if (this.hud) {
       const label = this.ctx.data.drone.temporary ? `VTOL · ${this.ctx.t('ui.droneTemporary')}` : 'VTOL';
-      this.hud.update('drone', { rect: this.hudDroneW > 0.01 ? rect : null, opacity: this.hudDroneW, label }, dt);
+      // Ф2: трекер и таб — только у видимого дрона на экране; иначе сразу скрыть (без затухания на чужом месте)
+      const d = this.stage.drone;
+      const onDrone = rect && d.hasModel && d.root.visible && droneHudVisible(rect, innerWidth, innerHeight);
+      this.hud.update('drone', { rect: this.hudDroneW > 0.01 && onDrone ? rect : null, opacity: this.hudDroneW, label }, dt);
     } else if (close && typeof document !== 'undefined') this.hud = new HudOverlay(this.ctx.layer);
     const report = this.ctx.report.modelRect;
     if (!report) return;
@@ -944,11 +972,11 @@ class Controller {
     this.screenDrone = { x: c.x, y: c.y, span: this.pxPerUnitAt(d.root.position) * d.span };
   }
 
-  private qualitySummary(): { dpr: number; sky: number; skyEvery: number; fps: number } {
+  private qualitySummary(): { dpr: number; sky: number; skyEvery: number; fps: number; fx: number } {
     const g = this.governor;
-    if (!g) return { dpr: 0, sky: 0, skyEvery: 1, fps: NaN };
+    if (!g) return { dpr: 0, sky: 0, skyEvery: 1, fps: NaN, fx: 0 };
     const s = g.state;
-    return { dpr: s.dpr, sky: s.skyScale, skyEvery: s.skyEvery, fps: Math.round(g.stats.fps) };
+    return { dpr: s.dpr, sky: s.skyScale, skyEvery: s.skyEvery, fps: Math.round(g.stats.fps), fx: s.fx ?? 0 };
   }
 
   private debugState = { phase: 'idle' as string, wP: 0, speed: 0 };
@@ -1048,18 +1076,26 @@ class Controller {
     // R40: устойчиво низкий fps (только окно в фокусе): сразу нижняя ступень, а если и там медленно — статичный режим
     const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
     const verdict = this.lowFps?.frame(deltaMs, hidden || !focused, g.exhausted) ?? 'ok';
-    if (verdict === 'to-bottom') q = g.toBottom() ?? q;
+    if (verdict === 'deeper') q = g.deeper() ?? q;
     else if (verdict === 'static') {
-      this.fail(`low-fps: fps < 24 дольше 4 с на нижней ступени качества (dpr ${g.state.dpr}, небо ${g.state.skyScale}) — статичный режим`);
+      this.fail(`low-fps: fps < 12 дольше 6 с на нижней ступени качества (render scale ${g.state.dpr}, небо ${g.state.skyScale} раз в ${g.state.skyEvery} кадра) — статичный режим`);
       return;
     }
     if (++this.qualityTick % 30 === 0) this.status.patch({ q: this.qualitySummary() });
     if (!q) return;
     if (this.stage.setQuality) this.stage.setQuality(q);
     else this.stage.resize(innerWidth, innerHeight, q.dpr);
+    this.applyFx(q);
     const up = q.level < (this.status.s.qualityLevel ?? 0);
     this.status.patch({ qualityLevel: q.level, q: this.qualitySummary() });
-    this.status.note('ok', `качество ${up ? 'возвращено' : 'снижено'}: уровень ${q.level}, dpr ${q.dpr}, небо ${q.skyScale}${q.skyEvery > 1 ? ' через кадр' : ''}`);
+    this.status.note('ok', `качество ${up ? 'возвращено' : 'снижено'}: уровень ${q.level}, ${q.dpr < 1 ? 'render scale' : 'dpr'} ${q.dpr}, небо ${q.skyScale}${q.skyEvery > 1 ? ` раз в ${q.skyEvery} кадра` : ''}${q.fx ? `, эффекты ${q.fx === 1 ? 'облегчены' : 'минимум'}` : ''}${q.lowfx ? ', панели без размытия' : ''}`);
+  }
+
+  /** Ф1: уровень эффектов сцены и класс is-lowfx на <html> (страница снимает backdrop-filter панелей). */
+  private fx = 0;
+  private applyFx(q: QualityState): void {
+    this.fx = q.fx ?? 0;
+    if (typeof document !== 'undefined') document.documentElement.classList.toggle('is-lowfx', Boolean(q.lowfx));
   }
 
 }
@@ -1082,3 +1118,16 @@ function visibleOpacity(el: Element | null): number {
 }
 
 type SkyHaze = (h: number, t: number, color: [number, number, number], shade: [number, number, number]) => void;
+
+/**
+ * Ф2: HUD дрона показывать, только если габарит дрона на экране и разумного размера: хотя бы четверть
+ * габарита в окне, не меньше 24 px и не больше 1,6 окна (иначе это не «дрон на месте», а пролёт/телепорт).
+ */
+export function droneHudVisible(r: { left: number; top: number; right: number; bottom: number }, W: number, H: number): boolean {
+  const w = r.right - r.left;
+  const h = r.bottom - r.top;
+  if (!(w >= 24 && h >= 12) || w > W * 1.6 || h > H * 1.6) return false;
+  const ix = Math.max(0, Math.min(r.right, W) - Math.max(r.left, 0));
+  const iy = Math.max(0, Math.min(r.bottom, H) - Math.max(r.top, 0));
+  return ix * iy >= 0.25 * w * h;
+}

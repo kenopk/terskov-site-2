@@ -21,7 +21,7 @@ import { DroneRig } from './drone.ts';
 import type { SkyUniforms } from '../sky/sky-model.ts';
 import { SKY_GEOMETRY } from '../sky/presets.ts';
 import { cloudShadow, type SkyBasis } from '../core/cloud-shadow.ts';
-import { LITE } from '../core/quality.ts';
+import { FX_ENV_GAP, FX_STEPS, LITE } from '../core/quality.ts';
 
 export interface StageOpts {
   host: HTMLElement;
@@ -68,6 +68,10 @@ export class Stage {
   skyScale = 0.5;
   /** небо пересчитывается раз в N кадров */
   skyEvery = 1;
+  /** Ф1: уровень эффектов (QualityState.fx): 0 — полные, 1 — облегчённые, 2 — минимальные */
+  fx = 0;
+  private baseSteps = 0;
+  private envGap = 0.4;
   private frameNo = 0;
   readonly overlays: OverlayPass[] = [];
   width = 1;
@@ -105,6 +109,7 @@ export class Stage {
       this.sky.maxW = 640;
       this.sky.setSteps(LITE.cloudSteps);
     }
+    this.baseSteps = this.sky.steps;
     o.host.appendChild(this.canvas);
 
     this.camera = new PerspectiveCamera(o.vfovDeg, 1, 0.05, 200);
@@ -160,10 +165,18 @@ export class Stage {
     }
   }
 
-  /** Новое качество от QualityGovernor. */
-  setQuality(q: { dpr: number; skyScale: number; skyEvery: number }): void {
+  /**
+   * Новое качество от QualityGovernor. dpr < 1 — render scale (Ф1): буфер холста меньше окна, CSS растягивает
+   * его на 100 % (setSize без updateStyle). fx — облегчение неба и эффектов (см. QualityState.fx).
+   */
+  setQuality(q: { dpr: number; skyScale: number; skyEvery: number; fx?: number }): void {
     this.skyScale = q.skyScale;
     this.skyEvery = Math.max(1, q.skyEvery);
+    const fx = Math.max(0, Math.min(2, Math.round(q.fx ?? 0)));
+    this.fx = fx;
+    this.sky.maxW = this.lite || fx >= 1 ? 640 : 960;
+    this.sky.setSteps(fx === 0 ? this.baseSteps : Math.min(this.baseSteps, FX_STEPS[fx as 1 | 2]));
+    this.envGap = FX_ENV_GAP[fx as 0 | 1 | 2];
     this.resize(this.width, this.height, q.dpr);
   }
 
@@ -193,10 +206,10 @@ export class Stage {
     this.updateEnv(s, now, false);
   }
 
-  /** PMREM из сцены окружения; пересобирается, когда небо заметно изменилось (не чаще раза в 0,4 с). */
+  /** PMREM из сцены окружения; пересобирается, когда небо заметно изменилось (не чаще раза в 0,4 с; fx 2 — в 2 с). */
   private updateEnv(s: SkyUniforms, now: number, force: boolean): void {
     const key = [s.sky, s.horizon, s.cloudLit, s.sunGlow].map((c) => c.map((x) => Math.round(x * 40)).join(',')).join('|') + `|${Math.round(s.sunDir[1] * 40)}`;
-    if (!force && (key === this.envKey || now - this.envAt < 0.4)) return;
+    if (!force && (key === this.envKey || now - this.envAt < this.envGap)) return;
     this.envKey = key;
     this.envAt = now;
     const rt = this.pmrem.fromScene(this.sky.envScene, 0.02, 0.1, 100);

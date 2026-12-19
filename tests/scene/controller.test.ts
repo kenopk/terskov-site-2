@@ -144,11 +144,11 @@ function makeCtx() {
   return { ctx, log, run, emit, items, setScroll: (y: number) => { scrollY = y; }, now: () => time };
 }
 
-async function boot(deps: { profile?: 'desktop' | 'lite' } = {}) {
+async function boot(deps: { profile?: 'desktop' | 'lite'; keepAlive?: boolean } = {}) {
   const env = makeCtx();
   const stage = new FakeStage();
   const opts: Array<{ lite?: boolean }> = [];
-  const api = (await mountFull(env.ctx, { createStage: (o) => (opts.push(o), stage as unknown as Stage), profile: deps.profile })) as SceneApi;
+  const api = (await mountFull(env.ctx, { createStage: (o) => (opts.push(o), stage as unknown as Stage), profile: deps.profile, keepAlive: deps.keepAlive })) as SceneApi;
   for (let i = 0; i < 200 && !env.log.events.includes('model') && !env.log.events.includes('model_fail'); i++) {
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -335,16 +335,77 @@ describe('контроллер сцены (без WebGL)', () => {
     expect(stage.renders).toBeGreaterThan(500);
   });
 
-  it('R40: устойчиво низкий fps (15 кадров/с) — нижняя ступень, затем статичный режим с причиной low-fps', async () => {
+  it('Ф2: таб «VTOL · модель временная» — у дрона на крупном плане, после отхода гаснет; destroy убирает HUD', async () => {
+    const { log, run, stage, api, ctx } = await boot();
+    let tabNearDrone = false;
+    let tabSeen = false;
+    run(16, () => {
+      const g = ctx.layer.querySelector<SVGGElement>('[data-hud="drone"]');
+      if (!g || Number(g.getAttribute('opacity')) < 0.5) return;
+      const tab = [...g.querySelectorAll<SVGGElement>(':scope > g')].find((x) => x.querySelector('text'))!;
+      const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(tab.getAttribute('transform') ?? '');
+      if (!m || tab.getAttribute('opacity') !== '1') return;
+      tabSeen = true;
+      expect(tab.textContent).toContain('VTOL');
+      const c = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+      // таб над левым верхним уголком габарита дрона — рядом с дроном, не в углу экрана
+      if (Math.abs(Number(m[1]) - c.x) < W * 0.45 && Math.abs(Number(m[2]) - c.y) < H * 0.6) tabNearDrone = true;
+    });
+    expect(log.states).toContain('rest');
+    expect(tabSeen).toBe(true);
+    expect(tabNearDrone).toBe(true);
+    // в покое HUD дрона скрыт
+    expect(Number(ctx.layer.querySelector('[data-hud="drone"]')!.getAttribute('opacity'))).toBe(0);
+    api.destroy?.();
+    expect(ctx.layer.querySelector('.scene-hud')).toBeNull();
+  });
+
+  it('Ф1: 17 кадров/с (Intel UHD 610) — глубокий ярус: профиль lite, render scale < 1, панели без размытия; статики нет', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    const { log, run } = await boot();
-    run(16, undefined, 66);
+    const { log, run, stage } = await boot();
+    run(60, undefined, 58);
+    const s = (globalThis as unknown as { __scene: { status: string; reason: string; q: { dpr: number; fx: number } } }).__scene;
+    expect(s.status).toBe('running');
+    expect(log.events).not.toContain('webgl_fail');
+    expect(stage.dpr).toBeLessThan(1);
+    expect(stage.dpr).toBeGreaterThanOrEqual(0.6);
+    expect(s.q.fx).toBe(2);
+    expect(document.documentElement.classList.contains('is-lowfx')).toBe(true);
+    focus.mockRestore();
+  });
+
+  it('Ф1: 8 кадров/с — нижняя ступень, затем статичный режим (low-fps); HUD и is-lowfx убраны', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const seen: string[] = [];
+    const onLow = (e: Event) => seen.push((e as CustomEvent<{ reason: string }>).detail.reason);
+    document.addEventListener('scene:lowfps', onLow);
+    const { log, run, ctx } = await boot();
+    run(60, undefined, 125);
     const s = (globalThis as unknown as { __scene: { status: string; reason: string } }).__scene;
     expect(s.reason).toBe('low-fps');
     expect(s.status).toBe('static');
     expect(log.events).toContain('webgl_fail');
     expect(log.states.at(-1)).toBe('failed');
+    expect(seen.length).toBe(1);
+    expect(sessionStorage.getItem('scene.lowFps')).toBe('1');
+    // Ф2: ни уголков, ни таба «VTOL · модель временная» над статикой
+    expect(ctx.layer.querySelector('.scene-hud')).toBeNull();
+    expect(document.documentElement.classList.contains('is-lowfx')).toBe(false);
+    document.removeEventListener('scene:lowfps', onLow);
+    sessionStorage.clear();
+    focus.mockRestore();
+  });
+
+  it('Ф1: keepAlive (анимацию вернули после авто-статики) — 8 кадров/с не выключают сцену', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { log, run, stage } = await boot({ keepAlive: true });
+    run(90, undefined, 125);
+    expect(log.events).not.toContain('webgl_fail');
+    expect((globalThis as unknown as { __scene: { status: string } }).__scene.status).toBe('running');
+    expect(stage.dpr).toBe(0.6);
     focus.mockRestore();
   });
 

@@ -10,15 +10,25 @@
  */
 import type { SceneApi, SceneContext } from '../client/scene-contract.ts';
 import { decideMode, type MotionOverride, type SceneMode } from './core/mode.ts';
-import { probeWebGL2, StatusBoard } from './status.ts';
+import { probeWebGL2, resolveKeepAlive, StatusBoard } from './status.ts';
 
 let board: StatusBoard | null = null;
 
 export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
   // повторный mount (страница перезапускает сцену после «Включить анимацию») — та же доска состояния
+  const prev = board ? { status: board.s.status, reason: board.s.reason } : null;
   board ??= new StatusBoard();
   const status = board;
   try {
+    // Ф1: повторный запуск после авто-статики по низкому fps — до конца сеанса без авто-статики
+    let store: Storage | null = null;
+    try {
+      store = sessionStorage;
+    } catch {
+      store = null;
+    }
+    const keepAlive = resolveKeepAlive(prev, store);
+    if (keepAlive) status.patch({ keepAlive });
     const q = new URLSearchParams(location.search).get('scene');
     const nav = navigator as Navigator & { deviceMemory?: number };
     const sys = ctx.motion.systemReduced ?? ctx.motion.reduced;
@@ -52,7 +62,7 @@ export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
       ctx.report.state('failed');
       return;
     }
-    return await mod.mountFull(ctx, { status, quality: decision.quality, profile: decision.profile });
+    return await mod.mountFull(ctx, { status, quality: decision.quality, profile: decision.profile, keepAlive });
   } catch (e) {
     status.set('failed', 'exception', e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e));
     ctx.report.event('webgl_fail');
