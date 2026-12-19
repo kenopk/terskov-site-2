@@ -110,6 +110,40 @@ export function fitDistance(points: readonly V3[], s: FitSpec): FitResult {
   return best!;
 }
 
+/**
+ * То же для нескольких наборов точек (ракурсы модели в пине): каждый ракурс по отдельности целиком в области,
+ * расстояние — наибольшее из нужных (раньше вписывали объединение всех ракурсов — огибающую, которая шире
+ * любого настоящего кадра, и модель выходила на 30–35 % ширины вместо 45–55 %). Опора общая — от самого
+ * «тесного» ракурса; если при ней другой ракурс задевает край — модель отодвигается.
+ */
+export function fitDistanceAll(sets: ReadonlyArray<readonly V3[]>, s: FitSpec): FitResult {
+  const nonEmpty = sets.filter((p) => p.length);
+  if (!nonEmpty.length) return fitDistance([], s);
+  let best: FitResult | null = null;
+  for (const pts of nonEmpty) {
+    const r = fitDistance(pts, s);
+    if (!best || r.distance > best.distance) best = r;
+  }
+  const box = s.box;
+  const maxW = Math.max(1, Math.min(s.maxW ?? rectW(box), rectW(box)));
+  const maxH = Math.max(1, Math.min(s.maxH ?? rectH(box), rectH(box)));
+  let d = best!.distance;
+  const c = best!.pivotPx;
+  let union: Rect = best!.rect;
+  for (let k = 0; k < 60; k++) {
+    let ok = true;
+    union = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    for (const pts of nonEmpty) {
+      const pr = projectAt(pts, d, c, s.vw, s.vh, s.vfovDeg).rect;
+      union = { left: Math.min(union.left, pr.left), top: Math.min(union.top, pr.top), right: Math.max(union.right, pr.right), bottom: Math.max(union.bottom, pr.bottom) };
+      if (!fits(pr, box, maxW, maxH)) ok = false;
+    }
+    if (ok) break;
+    d *= 1.02;
+  }
+  return { distance: d, pivotPx: c, pivot: projectAt([], d, c, s.vw, s.vh, s.vfovDeg).pivot, rect: union };
+}
+
 /** 8 вершин габарита (min/max) как точки. */
 export function boxCorners(min: V3, max: V3): V3[] {
   const out: V3[] = [];

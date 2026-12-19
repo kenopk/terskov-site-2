@@ -84,11 +84,25 @@ export function foreignShortWords(title: string, short: string): string[] {
 /** Короткое название для витрины (или полное, если короткого нет). */
 export const shortTitleOf = (p: Pick<ProjectData, 'title' | 'shortTitle'>, lang: 'ru' | 'en') => (p.shortTitle ?? p.title)[lang];
 
-/** Подзаголовок витрины: полное название, если короткое от него отличается; иначе пусто. */
-export function titleSubOf(p: Pick<ProjectData, 'title' | 'shortTitle'>, lang: 'ru' | 'en'): string {
+/**
+ * Подзаголовок витрины (раунд 2, N8: «Вход по отпечатку / Вход по отпечатку пальца» — дубль). Не повторяет заголовок:
+ *  - есть project.json → subtitle — он;
+ *  - короткое = полное — пусто;
+ *  - полное начинается с короткого — только продолжение («ter-1 — отладочная плата…» → «Отладочная плата…»),
+ *    если в нём хотя бы 2 слова и это не хвост перечисления («…пальца», «…and examples» — пусто);
+ *  - иначе пусто: полное название из тех же слов, что и крупное, — повтор; суть проекта и так в строке lead.
+ */
+export function titleSubOf(p: Pick<ProjectData, 'title' | 'shortTitle'> & { subtitle?: ProjectData['subtitle'] }, lang: 'ru' | 'en'): string {
+  if (p.subtitle) return p.subtitle[lang].trim();
+  const norm = (x: string) => x.toLowerCase().replace(/ё/g, 'е');
   const short = shortTitleOf(p, lang).trim();
   const full = p.title[lang].trim();
-  return short.toLowerCase() === full.toLowerCase() ? '' : full;
+  if (norm(short) === norm(full) || !norm(full).startsWith(norm(short))) return '';
+  const rest = full.slice(short.length).replace(/^[\s,;:—–-]+/, '').trim();
+  const w = words(rest);
+  // «…пальца» (одно слово) и «…and examples» (хвост перечисления) — не смысловая строка
+  if (w.length < 2 || ['и', 'а', 'или', 'and', 'or', '&'].includes(w[0]!)) return '';
+  return rest.charAt(0).toLocaleUpperCase(lang) + rest.slice(1);
 }
 
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

@@ -271,6 +271,7 @@ class Controller {
       eases: this.eases,
       report: (slug, s) => this.ctx.report.exhibit?.(slug, s),
       status: (slug, s) => this.status.showcase(slug, s),
+      turn: (slug, i) => this.ctx.report.showcaseTurn?.(slug, i),
     });
     this.rig = rig;
     this.director = director;
@@ -648,8 +649,8 @@ class Controller {
   private showcaseDebug(): string {
     const st = this.director!.states;
     const items = this.ctx.showcase?.items ?? [];
-    const on = items.map((it, i) => ({ it, s: st[i]! })).filter((x) => x.s.phase !== 'hidden');
-    const list = on.map((x) => `${x.it.slug} ${x.s.phase} разлёт ${x.s.explode.toFixed(2)}`).join(' · ');
+    const on = items.map((it, i) => ({ it, s: st[i]!, g: this.director!.gateOf(i) })).filter((x) => x.s.phase !== 'hidden');
+    const list = on.map((x) => `${x.it.slug} ${x.s.phase} разлёт ${x.s.explode.toFixed(2)} вид ${x.s.opacity.toFixed(2)}${x.g < 1 ? ` (стык ${x.g.toFixed(2)})` : ''}`).join(' · ');
     return `витрина: ${list || '—'}  сопровождение ${this.show.escort.toFixed(2)}`;
   }
 
@@ -761,8 +762,17 @@ class Controller {
     this.plateRects = [];
     if (this.choreo.busy) return;
     for (const el of this.plateEls) {
+      // плашка, которую страница убрала на стыке (секция data-plate-state="off"), дрону не мешает
+      if (el.closest?.('[data-plate-state="off"]')) continue;
       const r = fromDom(el.getBoundingClientRect());
       if (r.right - r.left > 20 && r.bottom - r.top > 20 && intersects(r, view)) this.plateRects.push(r);
+    }
+    // блок имени и роли героя (подзаголовок) — тоже препятствие на любой ширине (QA N9: на 834 дрон шёл по подзаголовку);
+    // на крупном плане страница его гасит (visibility: hidden) — тогда не мешает
+    const name = this.ctx.layout.heroName;
+    if (name) {
+      const r = fromDom(name.getBoundingClientRect());
+      if (r.right - r.left > 20 && r.bottom - r.top > 10 && intersects(r, view) && visibleOpacity(name) > 0.05) this.plateRects.push(r);
     }
   }
 

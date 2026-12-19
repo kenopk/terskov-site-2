@@ -46,6 +46,8 @@ interface Target {
   orbit: SVGPathElement;
   s: { l: Spring; t: Spring; r: Spring; b: Spring };
   shown: boolean;
+  /** экранный прямоугольник таба в последнем кадре (препятствие для подписей) */
+  tabBox: Rect | null;
 }
 
 export class HudOverlay {
@@ -106,7 +108,7 @@ export class HudOverlay {
     this.svg.appendChild(g);
     const t: Target = {
       g, corners, tab, tabBg, tabText, tabW: 0, label: '', scan, scanLine, scanBand, orbit,
-      s: { l: new Spring(), t: new Spring(), r: new Spring(), b: new Spring() }, shown: false,
+      s: { l: new Spring(), t: new Spring(), r: new Spring(), b: new Spring() }, shown: false, tabBox: null,
     };
     this.targets.set(id, t);
     return t;
@@ -171,7 +173,11 @@ export class HudOverlay {
       const ty = Math.max(4, tp - 26);
       t.tab.setAttribute('transform', `translate(${f1(l)} ${f1(ty)})`);
       t.tab.setAttribute('opacity', '1');
-    } else t.tab.setAttribute('opacity', '0');
+      t.tabBox = { left: l, top: ty, right: l + t.tabW, bottom: ty + 20 };
+    } else {
+      t.tab.setAttribute('opacity', '0');
+      t.tabBox = null;
+    }
 
     // сканирующая линия: один проход сверху вниз (по прогрессу раскрытия), колокол видимости
     const sc = f.scan;
@@ -203,6 +209,13 @@ export class HudOverlay {
     if (!t) return;
     t.g.setAttribute('opacity', '0');
     t.shown = false;
+    t.tabBox = null;
+  }
+
+  /** Прямоугольник ярлыка цели (px окна) в последнем кадре; null — цели или ярлыка нет. */
+  tabRect(id: string): Rect | null {
+    const t = this.targets.get(id);
+    return t?.shown && t.tabBox ? { ...t.tabBox } : null;
   }
 
   /** Есть ли видимая цель (для тестов и отладки). */

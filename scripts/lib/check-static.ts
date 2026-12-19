@@ -1,6 +1,6 @@
 /**
  * Проверка сборки-превью для артефакта claude.ai (и вообще «самодостаточной» статики):
- *  - каждая ссылка на файл в HTML (src, href, srcset, imagesrcset) и в CSS (url()) — относительная и файл существует;
+ *  - каждая ссылка на файл в HTML (src, href, data-src — отложенные кадры витрины, srcset, imagesrcset) и в CSS (url()) — относительная и файл существует;
  *  - нет абсолютных путей («/…») и внешних адресов, кроме разрешённых ссылок-переходов
  *    (github.com, gitflic.ru, t.me, mailto:) — они только в <a href>;
  *  - в JS нет загрузок с внешних адресов (import()/fetch/new URL с http(s)) и абсолютных путей к своим файлам;
@@ -78,7 +78,7 @@ export function checkStatic(outDir: string): CheckReport {
       // текст встроенного JSON (site-data) не проверяем как ссылки
       const body = html.replace(/<script type="application\/json"[\s\S]*?<\/script>/g, '');
       for (const m of body.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)) checkRef(f, m[1]!.replace(/&amp;/g, '&'), 'link');
-      for (const m of body.matchAll(/<(?:link|script|img|source|iframe|video|audio)\b[^>]*?\s(?:src|href)="([^"]*)"/g)) checkRef(f, m[1]!.replace(/&amp;/g, '&'), 'resource');
+      for (const m of body.matchAll(/<(?:link|script|img|source|iframe|video|audio)\b[^>]*?\s(?:src|href|data-src)="([^"]*)"/g)) checkRef(f, m[1]!.replace(/&amp;/g, '&'), 'resource');
       for (const m of body.matchAll(/\s(?:srcset|imagesrcset)="([^"]*)"/g)) {
         for (const part of m[1]!.split(',')) checkRef(f, part.trim().split(/\s+/)[0]!, 'resource');
       }

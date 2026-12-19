@@ -3,6 +3,7 @@
  * Константы геометрии подставляются из presets.ts (SKY_GEOMETRY), шум — текстура из noise.ts.
  * Вывод — сразу sRGB (без тональной компрессии three.js): что задано в пресетах, то и на экране.
  */
+import { HAZE } from './haze-model.ts';
 import { NOISE_SIZE } from './noise.ts';
 import { SKY_GEOMETRY } from './presets.ts';
 
@@ -274,9 +275,10 @@ void main() {
 `;
 
 /**
- * Дымка «прохода сквозь облачную гряду» между проектами витрины (R33): полноэкранный слой поверх всего
- * (неба, дрона, моделей), полупрозрачный, с клочьями из того же шума, бегущими навстречу. uHaze 0…1.
- * Цвет — sRGB (вывод без преобразований, как у неба).
+ * Дымка «прохода сквозь облачную гряду» между проектами витрины (R33; раунд 2, N3): полноэкранный слой поверх всего
+ * (неба, дрона, моделей) — мягкие клубы из сглаженного value-noise (эрмит) в 2–3 октавах с ячейкой не мельче ≈ 1/9
+ * высоты окна: без зерна и высокочастотного шума. Два слоя с параллаксом плывут навстречу камере. uHaze 0…1.
+ * CPU-двойник (та же математика) — sky/haze-model.ts, константы — HAZE оттуда. Цвет — sRGB (вывод как у неба).
  */
 export const HAZE_FRAG = /* glsl */ `
 precision highp float;
@@ -288,19 +290,38 @@ uniform vec3 uShade;
 uniform float uAspect;
 in vec2 vNdc;
 out vec4 fragColor;
-float n2(vec2 p) { return texture(uNoise, p).r; }
+#define NOISE_SIZE ${f(NOISE_SIZE)}
+float vnoise(vec2 x) {
+  vec2 p = floor(x);
+  vec2 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return texture(uNoise, (p + f + 0.5) / NOISE_SIZE).r;
+}
+float hfbm(vec2 p, int oct) {
+  float v = 0.0;
+  float a = 0.5;
+  float n = 0.0;
+  for (int i = 0; i < 3; i++) {
+    if (i >= oct) break;
+    v += a * vnoise(p);
+    n += a;
+    p = vec2(1.624 * p.x - 1.218 * p.y + 17.3, 1.218 * p.x + 1.624 * p.y - 9.1);
+    a *= 0.5;
+  }
+  return v / n;
+}
 void main() {
-  vec2 uv = vNdc * 0.5 + 0.5;
-  vec2 p = vec2(uv.x * uAspect, uv.y);
-  // клочья: два слоя шума (крупный и мелкий), бегут вниз — навстречу камере, с разной скоростью (параллакс)
-  float a = n2(p * 0.22 + vec2(0.0, uT * 0.09));
-  float b = n2(p * 0.55 + vec2(uT * 0.012, uT * 0.2));
-  float w = 0.55 * a + 0.45 * b;
-  // гуще у краёв (камера внутри облака, центр чуть прозрачнее)
-  float edge = smoothstep(0.15, 1.25, length(vNdc * vec2(1.0, 0.85)));
-  float alpha = clamp(uHaze * (0.62 + 0.75 * (w - 0.5) + 0.25 * edge), 0.0, 0.94);
+  vec2 q = vec2(vNdc.x * 0.5 * uAspect, vNdc.y * 0.5);
+  float r = length(vec2(q.x / max(uAspect * 0.5, 1e-3), q.y / 0.5));
+  float zoomA = 1.0 / (1.0 + 0.18 * r);
+  float da = hfbm(vec2(q.x * ${f(HAZE.baseA)} * zoomA + 3.7, (q.y + uT * ${f(HAZE.flowA)}) * ${f(HAZE.baseA)} * zoomA - 1.9), 3);
+  float db = hfbm(vec2(q.x * ${f(HAZE.baseB)} + 41.2 + uT * 0.006, (q.y + uT * ${f(HAZE.flowB)}) * ${f(HAZE.baseB)} + 12.5), 2);
+  float d = 0.6 * da + 0.4 * db;
+  float cover = smoothstep(${f(HAZE.cover[0])}, ${f(HAZE.cover[1])}, d);
+  float edge = smoothstep(0.2, 1.3, length(vNdc * vec2(1.0, 0.85)));
+  float alpha = min(${f(HAZE.max)}, max(0.0, uHaze * (0.28 + 0.6 * cover + 0.18 * edge)));
   if (alpha < 0.003) discard;
-  vec3 col = mix(uColor, uShade, clamp(0.35 + (0.5 - w) * 0.9, 0.0, 1.0) * 0.45);
+  vec3 col = mix(uShade, uColor, 0.5 + 0.5 * cover);
   fragColor = vec4(col, alpha);
 }
 `;

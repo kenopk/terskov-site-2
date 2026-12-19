@@ -97,3 +97,49 @@ describe('QualityGovernor', () => {
     expect(g.stats.fps).toBeGreaterThan(55);
   });
 });
+
+describe('R38, живая проверка: качество возвращается вверх', () => {
+  it('60 Гц с редкими рывками (каждый 6-й кадр 33 мс): после старта со сбросом возврат через ≈ 5–7 с', () => {
+    const g = new QualityGovernor({ ...opts, dprStart: 1, desktop: true });
+    untilChange(g, 33); // просадка на старте (компиляция, загрузка моделей)
+    expect(g.state.level).toBe(1);
+    let n = -1;
+    for (let i = 0; i < 1200; i++) {
+      if (g.frame(i % 6 === 5 ? 33 : 16.7)) {
+        n = i;
+        break;
+      }
+    }
+    expect(n).toBeGreaterThan(0);
+    expect(g.state.level).toBe(0);
+    // ≈ 5 с запаса + окно и пауза после шага; не дольше 8 с
+    expect(n * 19.4).toBeLessThan(8000);
+  });
+  it('проба: на грани (19 мс, медиана выше 0,85 порога) снижать нечего — через ≈ 15 с шаг вверх всё равно', () => {
+    const g = new QualityGovernor(opts);
+    untilChange(g, 33);
+    const n = untilChange(g, 19, 3000);
+    expect(n * 19).toBeGreaterThan(14000);
+    expect(n * 19).toBeLessThan(17500);
+    expect(g.state.level).toBe(0);
+  });
+  it('устойчиво медленно — вверх не пробует (нет пилы)', () => {
+    const g = new QualityGovernor(opts);
+    untilChange(g, 33);
+    const lvl = g.state.level;
+    const ups = feed(g, 26, 6000).filter(Boolean);
+    expect(g.state.level).toBeGreaterThanOrEqual(lvl);
+    // только шаги вниз
+    expect(ups.every((x, i, a) => i === 0 || x !== a[i - 1])).toBe(true);
+  });
+  it('проба, которая снова просела, — следующая ждёт вдвое дольше', () => {
+    const g = new QualityGovernor(opts);
+    untilChange(g, 33);
+    untilChange(g, 19, 3000); // проба вверх
+    expect(g.state.level).toBe(0);
+    untilChange(g, 33); // откат сразу
+    expect(g.state.level).toBe(1);
+    const n = untilChange(g, 19, 4000);
+    expect(n * 19).toBeGreaterThan(29000);
+  });
+});

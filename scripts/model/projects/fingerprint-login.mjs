@@ -103,32 +103,39 @@ export function fingerprintLogin() {
   // золотые контакты на концах шлейфа
   cable.add('gold', merge([place(box(1.6, 0.05, 5.2), at(fx - 2.4 + 0.2, 1.1, fz))]));
 
-  // ================= стилизованный палец (R36): обтекаемая «капсула», не анатомия. Начало узла — точка касания
-  // подушечкой; в покое — выше и левее сенсора (сцена скрывает его вне действия), в действии — на стекле.
+  // ================= стилизованный палец (R36, правка N1 раунда 2): обтекаемая «капсула», не анатомия; только
+  // концевая фаланга, основание срезано мягким куполом. Соразмерен сенсору: ширина подушечки ≈ 1,3 × Ø стекла
+  // (20,4 мм → 26,5 мм), видимая длина ≈ 40 мм (было: целый палец 118 мм через пол-экрана). Начало узла — точка
+  // касания подушечкой; в покое — над сенсором и чуть левее (≈ 17 мм от стекла, внутри габарита модели + 30 %).
   {
-    const L = 118;
+    const GLASS_D = 2 * 10.2; // Ø стекла сенсора (см. sensor_glass)
+    const W = 1.3 * GLASS_D; // ширина подушечки
+    const L = 40; // видимая длина фаланги
+    const FLAT = 0.74; // приплюснут по толщине (подушечка), ниже силуэт над сенсором
+    const tipR = W / 2;
+    const Rf = (t) => tipR + 1.1 * Math.min(1, t / 26) - 0.18 * Math.exp(-(((t - 25) / 3.2) ** 2)); // мягкая складка у сустава
+    const capH = 5; // мягкий купол среза
     const prof = [];
-    const Rf = (t) => 7.4 + 1.3 * Math.min(1, t / 40) - 0.28 * Math.exp(-(((t - 27) / 2.2) ** 2)) - 0.22 * Math.exp(-(((t - 52) / 2.6) ** 2));
-    const tipR = 7.4;
-    for (let i = 0; i <= 10; i++) {
-      const a = (i / 10) * (Math.PI / 2);
+    for (let i = 0; i <= 12; i++) {
+      const a = (i / 12) * (Math.PI / 2);
       prof.push([tipR * Math.sin(a), tipR - tipR * Math.cos(a)]);
     }
-    for (let t = tipR + 2; t <= L - 10; t += 2) prof.push([Rf(t), t]);
+    for (let t = tipR + 1.5; t <= L - capH; t += 1.5) prof.push([Rf(t), t]);
     for (let i = 1; i <= 8; i++) {
       const a = (i / 8) * (Math.PI / 2);
-      const r = Rf(L - 10);
-      prof.push([r * Math.cos(a), L - 10 + 10 * Math.sin(a)]);
+      prof.push([Rf(L - capH) * Math.cos(a), L - capH + capH * Math.sin(a)]);
     }
-    const fg = lathe(prof, 40);
-    fg.scale(0.84, 1, 1); // приплюснут по толщине
+    const fg = lathe(prof, 48);
+    fg.scale(FLAT, 1, 1);
     const tilt = deg(13);
     // ось пальца (+Y лейта) → от кончика к основанию: влево (−X) и вверх
     const M = new THREE.Matrix4().makeRotationZ(Math.PI / 2 - tilt);
-    const sContact = 10; // подушечка — в 10 мм от кончика
-    const contactLocal = v3(-Rf(sContact) * 0.84, sContact, 0).applyMatrix4(M);
+    // точка касания = самая нижняя точка повёрнутого пальца (подушечка), чтобы он лёг на стекло, а не врезался
+    const pos0 = fg.clone().applyMatrix4(M).getAttribute('position');
+    const contactLocal = v3(0, Infinity, 0);
+    for (let i = 0; i < pos0.count; i++) if (pos0.getY(i) < contactLocal.y) contactLocal.set(pos0.getX(i), pos0.getY(i), 0);
     const contact = v3(SX, 6.72, SZ); // центр стекла
-    const rest = v3(-16, 30, 6); // смещение покоя от точки касания
+    const rest = v3(-8, 14, 4); // смещение покоя от точки касания, мм
     const pos = contact.clone().add(rest).sub(contactLocal);
     M.premultiply(at(pos.x, pos.y, pos.z));
     const finger = m.part('finger', 'extras', null, 0, {}, {

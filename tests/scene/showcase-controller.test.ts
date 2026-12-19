@@ -210,6 +210,40 @@ afterEach(() => {
 });
 
 describe('витрина в контроллере', () => {
+  it('N2: «чей кадр» — dataset.showcaseTurn и report.showcaseTurn меняются на стыке; HUD-таб — препятствие подписям', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const env = makeEnv();
+    const turns: Array<[string, number]> = [];
+    env.ctx.report.showcaseTurn = (slug, i) => turns.push([slug, i]);
+    const stage = new FakeStage();
+    await mountFull(env.ctx, { createStage: () => stage as unknown as Stage, status: new StatusBoard() });
+    env.setScroll(env.pinY(0, 0.4));
+    await env.run(1.2);
+    expect(env.items[0]!.frame.dataset.showcaseTurn).toBe('current');
+    expect(env.items[1]!.frame.dataset.showcaseTurn).toBe('before');
+    expect(turns.at(-1)).toEqual(['ter-1', 0]);
+    // подписи не на ярлыке HUD (N5): прямоугольник таба и бирок не пересекаются
+    const tabG = [...env.layer.querySelectorAll<SVGGElement>('[data-hud="ter-1"] > g')].find((g) => g.querySelector('text'))!;
+    const tm = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(tabG.getAttribute('transform')!)!;
+    const tabR = { left: Number(tm[1]), top: Number(tm[2]), right: Number(tm[1]) + Number(tabG.querySelector('rect')!.getAttribute('width')), bottom: Number(tm[2]) + 20 };
+    const tags = [...env.layer.querySelectorAll<HTMLElement>('.scene-part')].filter((t) => Number(t.style.opacity) > 0.3);
+    expect(tags.length).toBeGreaterThan(0);
+    for (const t of tags) {
+      const m = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(t.style.transform)!;
+      const x = Number(m[1]);
+      const y = Number(m[2]);
+      const w = Math.max(90, t.textContent!.length * 8.4 + 26);
+      const over = x < tabR.right && x + w > tabR.left && y < tabR.bottom && y + 32 > tabR.top;
+      expect(over, `${t.textContent} над табом`).toBe(false);
+    }
+    // за стык: второй проект владеет кадром
+    env.setScroll(env.pinY(1, 0.2));
+    await env.run(0.5);
+    expect(env.items[0]!.frame.dataset.showcaseTurn).toBe('after');
+    expect(env.items[1]!.frame.dataset.showcaseTurn).toBe('current');
+    expect(turns.at(-1)).toEqual(['bsync-firmware', 1]);
+  });
+
   it('проект без модели — сразу failed (страница держит запасной кадр), без исключений', async () => {
     const { exhibits, status } = await boot();
     expect(exhibits).toContainEqual(['flight-controller', 'failed']);

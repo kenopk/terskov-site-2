@@ -7,13 +7,16 @@ const upright = (g) => g.applyMatrix4(new THREE.Matrix4().makeRotationX(Math.PI 
 
 export function qtCircuitSimulator() {
   const m = new Model('qt-circuit-simulator', { ru: 'Симулятор схем на Qt', en: 'Circuit simulator built with Qt' });
-  m.view = { yaw: -24, elev: 10, exploded: { yaw: -36, elev: 12 } };
+  m.view = { yaw: -24, elev: 10, exploded: { yaw: -26, elev: 12 } };
   const W = 100;
   const H = 64;
   const D = 3.2;
+  // разлёт веером вбок (С-3Д3): слои экрана сдвигаются вправо и к зрителю, как карты; корпус и подставка — влево назад.
+  // подъём небольшой — разнесённый вид шире, чем выше
+  const FAN = { x: 15, y: 2, z: 7, back: -22 };
 
   // ================= корпус и экран
-  const back = m.part('housing', 'base', [0, 0, -8], 4);
+  const back = m.part('housing', 'base', [FAN.back, 0, -8], 4);
   back.add('aluminium', place(upright(rbox(W, D, H, 3.2, 1.0, 3)), at(0, 0, -D / 2)), null, 35);
   const glass = m.part('screen_glass', 'components', [0, 0, 4], 4);
   glass.add('glass_dark', place(upright(rbox(W - 0.4, 0.6, H - 0.4, 3.0, 0.2, 2)), at(0, 0, 0.3)), null, 35);
@@ -29,7 +32,7 @@ export function qtCircuitSimulator() {
   const panel = (x0, y0, x1, y1) => place(new THREE.PlaneGeometry(x1 - x0, y1 - y0), at((x0 + x1) / 2, (y0 + y1) / 2, zP));
 
   // ================= окно программы: заголовок, панель инструментов, правая панель с графиком
-  const ui = m.part('ui_panels', 'components', [0, 9, 20], 2);
+  const ui = m.part('ui_panels', 'components', [FAN.x * 2, FAN.y * 2, FAN.z * 2], 2);
   ui.add('screen_panel', merge([panel(sx0, sy1 - 3.4, sx1, sy1), panel(sx0, sy0, sx0 + 7, sy1 - 3.6), panel(sx1 - 24, sy0, sx1, sy1 - 3.6)]));
   const dots = [discXY(sx0 + 2.4, sy1 - 1.7, 0.6, zL, 0.04), discXY(sx0 + 4.4, sy1 - 1.7, 0.6, zL, 0.04), discXY(sx0 + 6.4, sy1 - 1.7, 0.6, zL, 0.04)];
   ui.add('screen_accent', dots[0]);
@@ -71,7 +74,7 @@ export function qtCircuitSimulator() {
   ui.add('screen_ui', merge(props));
 
   // ================= холст: сетка точек
-  const grid = m.part('ui_canvas', 'components', [0, 4, 10], 3);
+  const grid = m.part('ui_canvas', 'components', [FAN.x, FAN.y, FAN.z], 3);
   const g = [];
   const dot = new THREE.PlaneGeometry(0.28, 0.28);
   for (let x = sx0 + 10; x <= sx1 - 26; x += 3)
@@ -79,7 +82,7 @@ export function qtCircuitSimulator() {
   grid.add('screen_ui', merge(g));
 
   // ================= схема
-  const sch = m.part('schematic', 'components', [0, 16, 30], 1);
+  const sch = m.part('schematic', 'components', [FAN.x * 2.4, FAN.y * 3, FAN.z * 3], 1);
   const w = 0.55;
   const L = (x0, y0, x1, y1) => strokeXY(x0, y0, x1, y1, w, zL + 0.04, 0.05);
   const xs = -28; // источник
@@ -118,7 +121,7 @@ export function qtCircuitSimulator() {
   sch.add('screen_accent', merge(acc));
 
   // ================= подставка
-  const stand = m.part('stand', 'extras', [0, -12, -8], 4);
+  const stand = m.part('stand', 'extras', [FAN.back, -6, -8], 4);
   const neck = upright(rbox(18, 3.2, 40, 1.6, 0.8, 2));
   neck.applyMatrix4(new THREE.Matrix4().makeRotationX(THREE.MathUtils.degToRad(-12)));
   stand.add('aluminium', place(neck, at(0, -24, -8.6)), null, 35);

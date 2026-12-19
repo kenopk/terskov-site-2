@@ -13,12 +13,16 @@ import { fromDom, type Rect } from './core/rect.ts';
 import {
   activeIndex,
   escortWeight,
+  handoffGate,
+  handoffWindows,
   HIDDEN,
+  type Handoff,
   labelProgress,
   pinWindow,
   planResidency,
   scrub,
   showcaseJoints,
+  showcaseOwner,
   showcaseState,
   type ShowcaseState,
   type TrackGeom,
@@ -59,6 +63,8 @@ export interface DirectorDeps {
   report?: (slug: string, s: ExhibitState) => void;
   /** состояние → window.__scene */
   status?: (slug: string, s: string) => void;
+  /** чей кадр (N2): проект, модель которого сейчас владеет экраном → ctx.report.showcaseTurn */
+  turn?: (slug: string, index: number) => void;
 }
 
 const toPage = (s: ExhibitLoadState): ExhibitState | null =>
@@ -70,6 +76,10 @@ export class ShowcaseDirector {
   private readonly d: DirectorDeps;
   private tracks: TrackGeom[] = [];
   private joints: number[] = [];
+  private handoff: Handoff[] = [];
+  private owner = -1;
+  private readonly gates: number[];
+  private readonly turnAttr: string[];
   private readonly u: number[];
   private readonly lastPhase: string[];
   private readonly act: number[];
@@ -85,6 +95,8 @@ export class ShowcaseDirector {
     this.titles = d.items.map(() => '');
     this.plates = d.items.map((it) => plateOf(it));
     this.states = d.items.map(() => ({ ...HIDDEN }));
+    this.gates = d.items.map(() => 1);
+    this.turnAttr = d.items.map(() => '');
     for (const it of d.items) {
       d.rig.register(it.slug, it.model?.url ?? null, it.model?.temporary ?? true);
       if (!it.model) this.onState(it.slug, 'missing', 'нет модели в project.json / assets — витрина на запасных кадрах');
@@ -122,6 +134,7 @@ export class ShowcaseDirector {
       return { top: r.top + scrollY, height: r.height };
     });
     this.joints = showcaseJoints(this.tracks, vh);
+    this.handoff = handoffWindows(this.tracks, vh, this.joints);
     this.d.items.forEach((it, i) => {
       if (!this.plates[i]) this.plates[i] = plateOf(it);
     });
@@ -134,6 +147,32 @@ export class ShowcaseDirector {
   /** Стыки проектов (scrollY) — для тестов и отладки. */
   get jointsY(): readonly number[] {
     return this.joints;
+  }
+
+  /** Окна передачи кадра (N2) — для тестов и отладки. */
+  get handoffY(): readonly Handoff[] {
+    return this.handoff;
+  }
+
+  /** Множитель видимости проекта i в последнем кадре (N2). */
+  gateOf(i: number): number {
+    return this.gates[i] ?? 0;
+  }
+
+  /** Чей кадр: dataset.showcaseTurn = before | current | after у кадров, событие странице при смене. */
+  private updateTurn(scrollY: number): void {
+    const { items } = this.d;
+    const owner = showcaseOwner(scrollY, this.joints);
+    items.forEach((it, i) => {
+      const v = i < owner ? 'after' : i === owner ? 'current' : 'before';
+      if (v === this.turnAttr[i]) return;
+      this.turnAttr[i] = v;
+      (it.frame ?? it.el).dataset.showcaseTurn = v;
+    });
+    if (owner !== this.owner && items[owner]) {
+      this.owner = owner;
+      this.d.turn?.(items[owner]!.slug, owner);
+    }
   }
 
   frame(scrollY: number, vw: number, vh: number, dt: number, time: number, paused: boolean): DirectorFrame {
@@ -161,6 +200,7 @@ export class ShowcaseDirector {
       return { plate: plateEl ? fromDom(plateEl.getBoundingClientRect()) : null, stage: fromDom(it.stage.getBoundingClientRect()) };
     });
 
+    this.updateTurn(scrollY);
     let mood = 0;
     let focus: DirectorFrame['focus'] = null;
     let focusW = 0;
@@ -171,7 +211,12 @@ export class ShowcaseDirector {
       const visibleNow = target > -0.05 && target < 1.05;
       this.u[i] = visibleNow ? scrub(this.u[i]!, target, dt) : target;
       const u = this.u[i]!;
-      const st = visibleNow ? showcaseState(u, pinWindow(vh, g.height), eases) : { ...HIDDEN };
+      const st0 = visibleNow ? showcaseState(u, pinWindow(vh, g.height), eases) : { ...HIDDEN };
+      // N2: одна модель в кадре — уход A до середины стыка, вход B после неё (по прокрутке, без сглаживания скраба)
+      const gate = this.handoff[i] ? handoffGate(scrollY, this.handoff[i]!) : 1;
+      this.gates[i] = gate;
+      const op = Math.min(st0.opacity, gate);
+      const st: ShowcaseState = op === st0.opacity ? st0 : { ...st0, opacity: op, visible: op > 0.002, mood: Math.min(st0.mood, gate) };
       this.states[i] = st;
       if (st.phase !== this.lastPhase[i]) {
         this.lastPhase[i] = st.phase;
@@ -224,6 +269,9 @@ export class ShowcaseDirector {
         if (alpha.some((a) => a > 0.002)) {
           const obstacles = [header];
           if (plate) obstacles.push(plate);
+          // N5: подписи не ложатся на HUD-таб «название · модель временная»
+          const tab = hud?.tabRect(it.slug);
+          if (tab) obstacles.push(tab);
           labels.update(it.slug, ex.anchors, rig.anchorScreen(ex, vw, vh), rect, alpha, vw, vh, dt, obstacles);
         } else labels.hide(it.slug);
       }

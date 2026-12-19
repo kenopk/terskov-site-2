@@ -130,10 +130,10 @@ function boot() {
       events.emit('motionpause', { paused: p });
       if (sceneApi?.setPaused) sceneApi.setPaused(p);
       // сцена без setPaused: её тики не вызываются (кадр замирает), витрина — на запасных кадрах
-      else root.classList.toggle('scene-frozen', p);
+      else { root.classList.toggle('scene-frozen', p); if (p) showcase.useStills(); }
     },
   });
-  if (paused) root.classList.add('scene-frozen');
+  if (paused) { root.classList.add('scene-frozen'); showcase.useStills(); }
 
   // события загрузки — в момент, когда они случились
   report('content');
@@ -188,6 +188,7 @@ function boot() {
 
   if (!loadScene || !drone) {
     drone?.fallback();
+    showcase.useStills(); // N6: сцены нет — запасные кадры витрины нужны (грузятся лениво, по мере прокрутки)
     return;
   }
   // тики сцены через обёртку: пауза без setPaused сцены просто не вызывает их
@@ -253,6 +254,8 @@ function boot() {
       exhibit: (slug, state) => showcase.setState(slug, state),
       // v4 (С-ФС11): габарит дрона на крупном плане → кнопка «Вернуть» вне его
       modelRect: (target, rect) => { if (target === 'drone') drone.setModelRect(rect); },
+      // v5 (N2): «чей кадр» — на экране только плашка этого проекта, и не у самого стыка
+      showcaseTurn: (_slug, index) => showcase.setTurn(index),
     },
   };
 
@@ -268,6 +271,8 @@ function boot() {
       console.error('scene:', err);
       report('webgl_fail');
       drone.fallback();
+      showcase.releaseFocus();
+      showcase.useStills();
     });
   void mount(ctx);
   // «Включить анимацию», а сцена в статичном режиме без enableMotion: запустить её заново без reduced

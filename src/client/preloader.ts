@@ -1,5 +1,6 @@
 /**
  * Прелоадер «лог загрузки по UART» (motion timelines 1a, storyboard A1, UX states 4).
+ * Раунд 2 (АД п. 5): прелоадер прозрачный — под ним сразу мир (небо, имя), лог — HUD-панель в углу.
  * Строки — site.json → preloader.lines (тексты копирайтера), каждая выводится в момент своего
  * реального события: шрифты, постер неба, проекты, прокрутка, события сцены (WebGL, модель, свет).
  *  - одна готовая строка печатается посимвольно (8 мс/символ), две и больше — пачкой по 40 мс;
@@ -82,10 +83,13 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     if (pct) pct.textContent = `${Math.round(f * 100)}\u00a0%`;
   };
 
+  // HUD-панель (раунд 2): видно последние строки, старые уходят вверх под маску
+  const follow = () => { log.scrollTop = log.scrollHeight; };
   const newLine = () => {
     const line = document.createElement('span');
     line.className = 'preloader__line';
     log.append(line, cursor);
+    follow();
     return line;
   };
 
@@ -95,8 +99,9 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     cursor.classList.add('is-solid');
     for (let i = 1; i <= text.length; i++) {
       line.textContent = text.slice(0, i);
-      if (i % 2 === 0) await wait(M.preloader.charInterval * 2);
+      if (i % 2 === 0) { follow(); await wait(M.preloader.charInterval * 2); }
     }
+    follow();
     cursor.classList.remove('is-solid');
   };
 
@@ -161,9 +166,10 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     cursor.remove();
     const each = Math.min(M.preloader.foldEach, M.preloader.foldMax / Math.max(1, lines.length - 1));
     const short = skipped || o.repeat;
-    tl.to(lines, { y: '-0.6em', opacity: 0, duration: M.short, ease: 'exit', stagger: each }, short ? 0 : M.preloader.hold)
-      .to(o.root.querySelector('.preloader__plate'), { opacity: 0, duration: short ? 0.36 : 0.6, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2)
-      .to(o.root, { opacity: 0, duration: short ? 0.6 : M.long, ease: 'daylight' }, short ? 0.12 : M.preloader.hold + 0.12);
+    // мир под прелоадером уже виден (раунд 2): гаснут строки, HUD-панель уезжает за левый край — только transform
+    // (opacity предка убрала бы размытие панели, README «backdrop root»); дрон в это время уже влетает
+    tl.to(lines.slice(-7), { y: '-0.6em', opacity: 0, duration: M.short, ease: 'exit', stagger: each }, short ? 0 : M.preloader.hold)
+      .to(o.root.querySelector('.preloader__plate'), { xPercent: -135, duration: short ? 0.4 : 0.6, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2);
   };
 
   // ---- пропуск ----

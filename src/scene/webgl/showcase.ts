@@ -44,7 +44,7 @@ import {
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { ACTIONS, approachVisible, keysAt, sineSample, type ActionTrack } from '../core/actions.ts';
 import type { Eases } from '../core/easing.ts';
-import { boxCorners, fitDistance, rotateYXZ, type FitSpec } from '../core/framing.ts';
+import { boxCorners, fitDistanceAll, rotateYXZ, type FitSpec } from '../core/framing.ts';
 import { boundsOf, type Rect } from '../core/rect.ts';
 import { partProgress, ranks, SHOWCASE, type ShowcaseState } from '../core/showcase.ts';
 import { DEG, type V3 } from '../core/vec.ts';
@@ -82,6 +82,8 @@ interface ActionBind {
   /** approach: target − покой; press: ось × ход — в системе родителя узла */
   off: Vector3[];
   hidden: boolean[];
+  /** материалы узла (свои копии) — плавное проявление пальца в начале подхода и гашение в конце */
+  fade: Material[][];
   baseQ: Quaternion[];
   axis: Vector3[];
   angle: number[];
@@ -107,6 +109,11 @@ export interface Exhibit {
   /** габарит собранной и разнесённой модели в осях опоры (после нормализации) */
   boxA: [V3, V3];
   boxE: [V3, V3];
+  /** вершины габаритов отдельных сеток (собранная / разнесённая) — точное кадрирование без «огибающей» коробки */
+  ptsA: V3[];
+  ptsE: V3[];
+  /** узлы действия вне габарита (палец): не входят в кадрирование и рамку HUD */
+  excluded: Object3D[];
   /** поправка ракурса из extras.view (градусы) */
   yawOffset: number;
   pitchOffset: number;
@@ -169,7 +176,7 @@ export class ShowcaseRig {
     this.scene.add(pivot);
     ex = {
       slug, url, temporary, state: url ? 'idle' : 'missing', pivot, holder, parts: [], nParts: 0, anchors: [], fitRadius: 1,
-      boxA: [[-1, -1, -1], [1, 1, 1]], boxE: [[-1, -1, -1], [1, 1, 1]], yawOffset: 0, pitchOffset: 0, materials: [], opacity: 0,
+      boxA: [[-1, -1, -1], [1, 1, 1]], boxE: [[-1, -1, -1], [1, 1, 1]], ptsA: [], ptsE: [], excluded: [], yawOffset: 0, pitchOffset: 0, materials: [], opacity: 0,
       actions: [], fit: null,
     };
     this.exhibits.set(slug, ex);
@@ -213,6 +220,9 @@ export class ShowcaseRig {
     ex.anchors = [];
     ex.materials = [];
     ex.actions = [];
+    ex.ptsA = [];
+    ex.ptsE = [];
+    ex.excluded = [];
     ex.fit = null;
     ex.pivot.visible = false;
     ex.state = 'idle';
@@ -309,14 +319,19 @@ export class ShowcaseRig {
     // габариты для кадрирования (в осях опоры: norm ещё не в позе) — собранная и разнесённая
     const bA = visibleBox(norm);
     ex.boxA = [bA.min.toArray() as V3, bA.max.toArray() as V3];
+    ex.ptsA = meshCorners(norm);
     this.applyExplode(ex, 1, null);
     model.updateMatrixWorld(true);
     const bE = visibleBox(norm);
     ex.boxE = [bE.min.toArray() as V3, bE.max.toArray() as V3];
+    ex.ptsE = meshCorners(norm);
     const es = bE.getBoundingSphere(new Sphere());
     ex.fitRadius = Math.max(1, es.radius + es.center.length() * 0.5);
     this.applyExplode(ex, 0, null);
     for (const o of excluded) o.visible = true;
+    ex.excluded = excluded;
+    // N1: палец (узел подхода вне габарита) — соразмерно датчику и внутри рамки собранной модели
+    for (const a of ex.actions) if (a.track.kind === 'approach') a.nodes.forEach((_, i) => (a.hidden[i] || excluded.includes(a.nodes[i]!)) && fitApproach(ex, a, i, norm));
     for (const a of ex.actions) this.applyAction(a, 0, 0);
     ex.holder.add(norm);
     ex.fit = null;
@@ -338,7 +353,7 @@ export class ShowcaseRig {
         const n = model.getObjectByName(name);
         if (n) nodes.push(n);
       }
-      const bind: ActionBind = { track, nodes: [], isPart: [], base: [], off: [], hidden: [], baseQ: [], axis: [], angle: [], mats: [], screen: null };
+      const bind: ActionBind = { track, nodes: [], isPart: [], base: [], off: [], hidden: [], fade: [], baseQ: [], axis: [], angle: [], mats: [], screen: null };
       if (track.kind === 'glow' || track.kind === 'screen') {
         // материалы по имени; нет — свои копии материалов узла (общий материал не загорится целиком)
         const found: MeshStandardMaterial[] = [];
@@ -393,6 +408,23 @@ export class ShowcaseRig {
         bind.base.push(n.position.clone());
         bind.off.push(off);
         bind.hidden.push(act.hidden === true);
+        // скрытый узел подхода (палец) проявляется и гаснет плавно: свои копии материалов
+        const fade: Material[] = [];
+        if (track.kind === 'approach' && act.hidden === true) {
+          n.traverse((o) => {
+            const mesh = o as Mesh;
+            if (!mesh.isMesh) return;
+            const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            const cl = list.map((m) => {
+              const c = (m as Material).clone();
+              prep(c);
+              return c;
+            });
+            mesh.material = Array.isArray(mesh.material) ? cl : cl[0]!;
+            fade.push(...cl);
+          });
+        }
+        bind.fade.push(fade);
         bind.baseQ.push(n.quaternion.clone());
         bind.axis.push((vec(act.axis) ?? new Vector3(0, 1, 0)).normalize());
         bind.angle.push((typeof act.angle === 'number' ? act.angle : 90) * DEG);
@@ -430,7 +462,12 @@ export class ShowcaseRig {
       if (tr.kind === 'approach' || tr.kind === 'press') {
         if (!b.isPart[i]) n.position.copy(b.base[i]!);
         n.position.addScaledVector(b.off[i]!, v);
-        if (tr.kind === 'approach') n.visible = approachVisible(v, b.hidden[i]!);
+        if (tr.kind === 'approach') {
+          n.visible = approachVisible(v, b.hidden[i]!);
+          // плавно: первые 30 % подхода — проявление (не «выскакивает» у края рамки)
+          const f = b.hidden[i] ? Math.min(1, v / 0.3) : 1;
+          for (const m of b.fade[i] ?? []) m.userData.fade = f * f * (3 - 2 * f);
+        }
       } else if (tr.kind === 'rotate') {
         n.quaternion.copy(b.baseQ[i]!).multiply(this.tmpQ.setFromAxisAngle(b.axis[i]!, b.angle[i]! * v));
       }
@@ -450,18 +487,18 @@ export class ShowcaseRig {
     const bh = Math.round((spec.box.bottom - spec.box.top) / 4);
     const key = `${bw}|${bh}|${spec.vw}|${spec.vh}|${Math.round(spec.maxW ?? 0)}|${Math.round(spec.maxH ?? 0)}`;
     if (ex.fit && ex.fit.key === key) return ex.fit;
-    const pts = (b: [V3, V3]) => {
-      const c = boxCorners(b[0], b[1]);
-      const all: V3[] = [];
-      for (const [pitch, yaw] of FIT_SAMPLES) all.push(...rotateYXZ(c, (pitch + ex.pitchOffset) * DEG, (yaw + ex.yawOffset) * DEG, 0));
-      return all;
+    // каждый ракурс пина — отдельный набор точек (вершины габаритов сеток): рамка не «дышит» при повороте,
+    // и модель не мельчит из-за огибающей всех ракурсов
+    const sets = (p: V3[], b: [V3, V3]) => {
+      const c = p.length ? p : boxCorners(b[0], b[1]);
+      return FIT_SAMPLES.map(([pitch, yaw]) => rotateYXZ(c, (pitch + ex.pitchOffset) * DEG, (yaw + ex.yawOffset) * DEG, 0));
     };
     const center = { x: (spec.box.left + spec.box.right) / 2, y: (spec.box.top + spec.box.bottom) / 2 };
-    const a = fitDistance(pts(ex.boxA), { ...spec, center });
-    // разнесённый вид — с запасом под подписи: 80 % ширины и 72 % высоты области
+    const a = fitDistanceAll(sets(ex.ptsA, ex.boxA), { ...spec, center });
+    // разнесённый вид — с запасом под подписи: EXPLODED_FIT ширины и высоты области (подписи — за рамкой)
     const bwPx = spec.box.right - spec.box.left;
     const bhPx = spec.box.bottom - spec.box.top;
-    const e = fitDistance(pts(ex.boxE), { ...spec, center, maxW: Math.min(spec.maxW ?? bwPx, bwPx * 0.8), maxH: Math.min(spec.maxH ?? bhPx, bhPx * 0.72) });
+    const e = fitDistanceAll(sets(ex.ptsE, ex.boxE), { ...spec, center, maxW: Math.min(spec.maxW ?? bwPx, bwPx * EXPLODED_FIT.w), maxH: Math.min(spec.maxH ?? bhPx, bhPx * EXPLODED_FIT.h) });
     ex.fit = {
       key,
       dA: a.distance,
@@ -508,16 +545,19 @@ export class ShowcaseRig {
 
     // проявление (материалы с install() в прозрачном проходе, глубина пишется — перекрытия верные)
     const op = st.opacity;
-    for (const m of ex.materials) m.opacity = ((m.userData.baseOpacity as number) ?? 1) * op;
+    for (const m of ex.materials) m.opacity = ((m.userData.baseOpacity as number) ?? 1) * op * ((m.userData.fade as number | undefined) ?? 1);
     ex.pivot.updateMatrixWorld(true);
   }
 
   /** Экранный габарит модели сейчас (px окна): проекция габарита видимых частей. */
   screenRect(ex: Exhibit, vw: number, vh: number): Rect {
-    const b = visibleBox(ex.holder);
-    if (b.isEmpty()) return { left: 0, top: 0, right: 0, bottom: 0 };
-    const pts = boxCorners(b.min.toArray() as V3, b.max.toArray() as V3).map((p) => {
-      const v = new Vector3(...p).project(this.camera);
+    // палец и прочие узлы вне габарита не раздувают рамку HUD (они сами держатся внутри неё — fitApproach);
+    // вершины габаритов отдельных сеток — рамка по силуэту, а не по общей коробке (на повороте не «пухнет»)
+    const corners = meshCorners(ex.holder, ex.excluded);
+    if (!corners.length) return { left: 0, top: 0, right: 0, bottom: 0 };
+    const v = new Vector3();
+    const pts = corners.map((p) => {
+      v.set(p[0], p[1], p[2]).project(this.camera);
       return { x: (v.x * 0.5 + 0.5) * vw, y: (-v.y * 0.5 + 0.5) * vh };
     });
     return boundsOf(pts);
@@ -575,12 +615,19 @@ export class ShowcaseRig {
   }
 }
 
-/** Габарит видимых сеток (невидимые — например, палец до «действия» — не раздувают рамку HUD). */
-export function visibleBox(root: Object3D): Box3 {
+/** Обход видимых узлов без поддеревьев skip. */
+function walkVisible(o: Object3D, skip: readonly Object3D[], fn: (o: Object3D) => void): void {
+  if (!o.visible || skip.includes(o)) return;
+  fn(o);
+  for (const c of o.children) walkVisible(c, skip, fn);
+}
+
+/** Габарит видимых сеток (невидимые — например, палец до «действия» — не раздувают рамку HUD); skip — исключить поддеревья. */
+export function visibleBox(root: Object3D, skip: readonly Object3D[] = []): Box3 {
   root.updateWorldMatrix(true, true);
   const out = new Box3();
   const tmp = new Box3();
-  root.traverseVisible((o) => {
+  walkVisible(root, skip, (o) => {
     const g = (o as Mesh).geometry as BufferGeometry | undefined;
     if (!(o as Mesh).isMesh || !g) return;
     if (!g.boundingBox) g.computeBoundingBox();
@@ -590,6 +637,146 @@ export function visibleBox(root: Object3D): Box3 {
   });
   return out;
 }
+
+/** Вершины габаритов видимых сеток (в мировых осях root) — плотная оболочка модели для кадрирования (≤ 8·сеток точек). */
+export function meshCorners(root: Object3D, skip: readonly Object3D[] = []): V3[] {
+  root.updateWorldMatrix(true, true);
+  const out: V3[] = [];
+  const v = new Vector3();
+  walkVisible(root, skip, (o) => {
+    const g = (o as Mesh).geometry as BufferGeometry | undefined;
+    if (!(o as Mesh).isMesh || !g) return;
+    if (!g.boundingBox) g.computeBoundingBox();
+    const bb = g.boundingBox;
+    if (!bb || bb.isEmpty()) return;
+    for (const c of boxCorners(bb.min.toArray() as V3, bb.max.toArray() as V3)) out.push(v.set(...c).applyMatrix4(o.matrixWorld).toArray() as V3);
+  });
+  return out;
+}
+
+/** Запас разнесённого вида под подписи (доли области модели): подписи выносятся за рамку. */
+export const EXPLODED_FIT = { w: 0.9, h: 0.88 };
+
+/** Палец (узел подхода вне габарита): не больше 1,3 диаметра датчика, внутри рамки HUD собранной модели (N1). */
+export const APPROACH_FIT = {
+  /** наибольший размер узла — доля диаметра датчика (части под точкой касания) */
+  sizeOfSensor: 1.3,
+  /** запасной размер, если датчик не найден, — доля наибольшего размера собранной модели */
+  sizeOfModel: 0.4,
+  /** рамка: экранный габарит собранной модели + поле (доля большей стороны рамки) — как уголки HUD с отступом */
+  margin: 0.1,
+  /** ракурсы действия (наклон, поворот °; к ним — extras.view модели): действие идёт в конце пина (q ≥ 0,6) */
+  views: [[30, 20], [27, 30], [24, 40]] as Array<[number, number]>,
+  /** путь подхода не короче этой доли исходного */
+  minTravel: 0.2,
+};
+
+/**
+ * N1: узел подхода (палец) соразмерен датчику и в ракурсах действия не выходит за рамку HUD собранной модели —
+ * ни в точке касания, ни в начале пути. Масштаб — вокруг начала координат узла (подушечка пальца касается стекла),
+ * разворот вокруг вертикали — если так палец помещается заметно крупнее (тело пальца над платой, а не за краем),
+ * путь — исходный или только его горизонтальная часть («вход сбоку по оси модели»), укорочен от точки касания.
+ * Проверка — проекция (без перспективы) в осях камеры для ракурсов APPROACH_FIT.views. Оси — нормализованные (norm не в позе).
+ */
+export function fitApproach(ex: Exhibit, b: ActionBind, i: number, norm: Object3D): void {
+  const n = b.nodes[i]!;
+  const parent = n.parent;
+  if (!parent) return;
+  const F = APPROACH_FIT;
+  const big = Math.max(...[0, 1, 2].map((k) => ex.boxA[1][k]! - ex.boxA[0][k]!));
+  const views = F.views.map(([p, y]) => [(p + ex.pitchOffset) * DEG, (y + ex.yawOffset) * DEG] as const);
+  const frames = views.map(([p, y]) => {
+    const r = boundsOf(rotateYXZ(boxCorners(ex.boxA[0], ex.boxA[1]), p, y, 0).map(([x, yy]) => ({ x, y: yy })));
+    const m = F.margin * Math.max(r.right - r.left, r.bottom - r.top);
+    return { left: r.left - m, right: r.right + m, top: r.top - m, bottom: r.bottom + m };
+  });
+  const wasVisible = n.visible;
+  n.visible = true;
+  const target = b.base[i]!.clone().add(b.off[i]!);
+  const boxAt = (pos: Vector3): Box3 => {
+    n.position.copy(pos);
+    n.updateMatrixWorld(true);
+    return new Box3().setFromObject(n);
+  };
+  const inside = (bx: Box3): boolean => {
+    if (bx.isEmpty()) return true;
+    const c = boxCorners(bx.min.toArray() as V3, bx.max.toArray() as V3);
+    return views.every(([p, y], k) => {
+      const r = boundsOf(rotateYXZ(c, p, y, 0).map(([x, yy]) => ({ x, y: yy })));
+      const f = frames[k]!;
+      return r.left >= f.left && r.right <= f.right && r.top >= f.top && r.bottom <= f.bottom;
+    });
+  };
+  // точка касания и датчик под ней: наибольшая часть, чей габарит в плане содержит точку, но не вся модель
+  const tip = new Vector3();
+  n.position.copy(target);
+  norm.updateMatrixWorld(true);
+  n.getWorldPosition(tip);
+  let sensor = 0;
+  for (const p of ex.parts) {
+    if (p.node === n) continue;
+    const pb = new Box3().setFromObject(p.node);
+    if (pb.isEmpty() || tip.x < pb.min.x || tip.x > pb.max.x || tip.z < pb.min.z || tip.z > pb.max.z) continue;
+    const d = Math.max(pb.max.x - pb.min.x, pb.max.z - pb.min.z);
+    if (d <= 0.7 * big && d > sensor) sensor = d;
+  }
+  const limit = sensor > 0 ? F.sizeOfSensor * sensor : F.sizeOfModel * big;
+  const s0 = n.scale.clone();
+  const q0 = n.quaternion.clone();
+  // ось «вверх» модели в осях родителя узла
+  const upLocal = new Vector3(0, 1, 0).applyQuaternion(parent.getWorldQuaternion(new Quaternion()).invert()).normalize();
+  const sizeOf = (bx: Box3) => {
+    const v = bx.getSize(new Vector3());
+    return Math.max(v.x, v.y, v.z);
+  };
+  const largestInside = (hiIn: number, test: (k: number) => boolean, floor = 0): number => {
+    if (test(hiIn)) return hiIn;
+    let lo = floor;
+    let hi = hiIn;
+    for (let k = 0; k < 24; k++) {
+      const mid = (lo + hi) / 2;
+      if (test(mid)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  let best = { s: -1, yaw: 0 };
+  for (const yaw of [0, Math.PI, Math.PI / 2, -Math.PI / 2]) {
+    n.quaternion.copy(q0).premultiply(new Quaternion().setFromAxisAngle(upLocal, yaw));
+    n.scale.copy(s0);
+    const full = sizeOf(boxAt(target));
+    const cap = full > 1e-6 ? Math.min(1, limit / full) : 1;
+    const sc = largestInside(cap, (k) => {
+      n.scale.copy(s0).multiplyScalar(k);
+      return inside(boxAt(target));
+    });
+    // разворот — только если заметно крупнее (иначе — как задумал 3D-дизайнер)
+    if (best.s < 0 || sc > best.s * 1.15) best = { s: sc, yaw };
+  }
+  const turn = new Quaternion().setFromAxisAngle(upLocal, best.yaw);
+  n.quaternion.copy(q0).premultiply(turn);
+  // совсем не помещается — всё равно соразмерно датчику (вне рамки, но не на пол-экрана)
+  const s = best.s > 1e-3 ? best.s : Math.min(1, limit / Math.max(1e-6, sizeOf(boxAt(target))));
+  n.scale.copy(s0).multiplyScalar(s);
+  // путь подхода: исходный (развёрнутый вместе с пальцем) или его горизонтальная часть — что длиннее помещается
+  const offFull = b.off[i]!.clone().applyQuaternion(turn);
+  const offFlat = offFull.clone().addScaledVector(upLocal, -offFull.dot(upLocal));
+  let off = offFull.clone().multiplyScalar(F.minTravel);
+  for (const cand of [offFull, offFlat]) {
+    if (cand.lengthSq() < 1e-10) continue;
+    const k = largestInside(1, (kk) => inside(boxAt(target.clone().sub(cand.clone().multiplyScalar(kk)))), 0);
+    const len = cand.length() * Math.max(k, F.minTravel * (cand === offFull ? 1 : 0));
+    if (len > off.length() + 1e-9) off = cand.clone().multiplyScalar(Math.max(k, 1e-3));
+  }
+  b.off[i] = off;
+  b.base[i] = target.clone().sub(off);
+  b.baseQ[i] = n.quaternion.clone();
+  n.position.copy(b.base[i]!);
+  n.visible = wasVisible;
+  n.updateMatrixWorld(true);
+  n.userData.fit = { scale: s, yawDeg: Math.round((best.yaw * 180) / Math.PI), travel: off.length() / Math.max(1e-9, offFull.length()), sensor, limit };
+}
+
 
 /** Экран OLED: холст с бегущей синусоидой как emissiveMap (назначается до компиляции — без перекомпиляции на лету). */
 function makeScreen(mats: MeshStandardMaterial[], nodes: Object3D[], color: string): ActionBind['screen'] {

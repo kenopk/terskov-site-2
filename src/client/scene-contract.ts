@@ -5,6 +5,8 @@
  * события 'showcase' и 'motionpause', необязательные SceneApi.enableMotion / setPaused.
  * v4 (раунд 2, R32–R38; всё необязательно — сцена работает и с v3): ShowcaseItem.copy / label(), layout.plates,
  * report.modelRect (габарит дрона на крупном плане для кнопки «Вернуть»). Заявки — docs/requests/scene.md.
+ * v5 (раунд 2, живая проверка, N2; необязательно): report.showcaseTurn и frame.dataset.showcaseTurn — «чей кадр»
+ * на стыке проектов (плашка следующего — после ухода модели предыдущего). version по-прежнему 4.
  *
  * Сцена экспортирует из src/scene/index.ts функцию `mount(ctx: SceneContext): SceneApi | Promise<SceneApi>`.
  * Пока файла нет, main.ts её не загружает (import.meta.glob пуст) — страница работает без сцены:
@@ -78,7 +80,7 @@ export interface ScrollState {
  * Секция-витрина главного проекта (R29/R30, раунд 1: R33/R35). Разметка — src/render/pages.ts → exhibit():
  *   <article data-exhibit="<slug>" id="project-<slug>">  высота var(--exhibit-h)·svh, задаёт длину «пина»; соседние
  *                                                         секции НАЕЗЖАЮТ друг на друга на var(--exhibit-overlap)·svh
- *                                                         (токены SHOWCASE_LAYOUT в src/shared/layout.ts: wide 180/63, stacked 117/0;
+ *                                                         (токены SHOWCASE_LAYOUT в src/shared/layout.ts: wide 180/33 (раунд 2: ≈300 px), stacked 117/0;
  *                                                         wide = SHOWCASE_WIDE_QUERY) — окна видимости соседних проектов перекрываются
  *     <div class="exhibit__frame">                       position: sticky; top: 0; height: 100svh — кадр на экран
  *       <div data-exhibit-stage>                         зона модели: wide — 54vw у края напротив плашки (модель 45–55 % ширины),
@@ -235,6 +237,14 @@ export interface SceneContext {
      * шапки 72 px — правый нижний угол свободен. Вызывается при изменении больше чем на 2 px.
      */
     modelRect?(target: 'drone' | string, rect: { left: number; top: number; width: number; height: number } | null): void;
+    /**
+     * v5 (раунд 2, N2; необязательно): чей кадр в витрине — проект, модель которого сейчас владеет экраном.
+     * Смена — в середине стыка проектов: модель предыдущего уже погасла (≤ gap до стыка), модель этого ещё не
+     * проявилась (проявляется ПОСЛЕ стыка, ~0,02–0,3 экрана прокрутки). Плашку и HUD проекта показывайте с этого
+     * события (или по `frame.dataset.showcaseTurn === 'current'`; прошедшие — 'after', будущие — 'before').
+     * До первого стыка владелец — первый проект, после последнего — последний. Вызывается только при смене.
+     */
+    showcaseTurn?(slug: string, index: number): void;
   };
 }
 

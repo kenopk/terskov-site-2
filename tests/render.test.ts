@@ -99,17 +99,17 @@ describe('renderPage: главная', () => {
     // токены высоты/перекрытия — переменными на секции витрины, не на каждой статье
     expect(one.hasAttribute('style')).toBe(false);
     expect(doc.getElementById('projects')?.getAttribute('style')).toMatch(/--exhibit-h-wide:\d+;--exhibit-overlap-wide:\d+;--exhibit-h-stacked:\d+/);
-    // shortTitle: крупно короткое, мелко полное (и в словаре обоих языков)
+    // shortTitle: крупно короткое, мелко — продолжение полного названия без повтора (N8; и в словаре обоих языков)
     const content = sampleContent();
     content.projects[0]!.shortTitle = { ru: 'Один', en: 'One' };
-    content.projects[0]!.title = { ru: 'Один проект', en: 'One project' };
+    content.projects[0]!.title = { ru: 'Один — проект для проверки', en: 'One, a test project' };
     const d = parse(renderPage(ctx({ content })));
     const ex = d.querySelector('[data-exhibit="one-repo"]')!;
     expect(ex.querySelector('h3.exhibit__title')?.textContent).toBe('Один');
-    expect(ex.querySelector('.exhibit__subtitle')?.textContent).toBe('Один проект');
+    expect(ex.querySelector('.exhibit__subtitle')?.textContent).toBe('Проект для проверки');
     const dict = JSON.parse(d.getElementById('site-data')!.textContent!).dict;
     expect(dict.en['project.one-repo.shortTitle']).toBe('One');
-    expect(dict.en['project.one-repo.titleSub']).toBe('One project');
+    expect(dict.en['project.one-repo.titleSub']).toBe('A test project');
     // несколько ссылок — по кнопке на каждую
     expect(doc.querySelectorAll('[data-exhibit="many"] a.exhibit__repo')).toHaveLength(3);
   });
@@ -130,8 +130,11 @@ describe('renderPage: главная', () => {
     })));
     const one = d.querySelector('[data-exhibit="one-repo"]')!;
     expect(one.getAttribute('data-model-state')).toBe('pending');
-    const imgs = [...one.querySelectorAll('img.exhibit__still')];
+    const imgs = [...one.querySelectorAll('img[data-exhibit-still]')];
     expect(imgs.map((i) => i.getAttribute('data-exhibit-still'))).toEqual(['hero', 'exploded', 'action']);
+    // N6: адрес не в src — грузится, только когда страница подставит кадр (сцена 'failed' / без сцены)
+    expect(imgs.map((i) => [i.getAttribute('src'), i.getAttribute('data-src')])).toEqual([[null, '/repo/h.webp'], [null, '/repo/e.webp'], [null, '/repo/x.webp']]);
+    expect(one.querySelector('noscript')?.innerHTML).toContain('src="/repo/h.webp"');
     for (const img of imgs) {
       expect(img.getAttribute('loading')).toBe('lazy');
       expect(img.getAttribute('width')).toBe('1200');

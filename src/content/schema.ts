@@ -33,6 +33,7 @@ export const SUMMARY_MAX = 160;
 export const LEAD_MAX = 90;
 /** Короткое название для витрины (R35): 1–2 строки крупным шрифтом */
 export const SHORT_TITLE_MAX = 32;
+export const SUBTITLE_MAX = 60;
 
 const text = z.string().trim().min(1);
 export const localized = z.strictObject({ ru: text, en: text });
@@ -95,6 +96,11 @@ export const projectSchema = z.strictObject({
    * (проверяет loadProjects), до 32 символов. Полное title — подзаголовком мелко.
    */
   shortTitle: z.strictObject({ ru: text.max(SHORT_TITLE_MAX), en: text.max(SHORT_TITLE_MAX) }).optional(),
+  /**
+   * Подзаголовок витрины (раунд 2, N8; необязательно): одна смысловая строка под коротким названием, до 60 символов,
+   * не повторяет его («драйвер UART на ESP-IDF»). Нет — продолжение полного названия после короткого (titleSubOf).
+   */
+  subtitle: z.strictObject({ ru: text.max(SUBTITLE_MAX), en: text.max(SUBTITLE_MAX) }).optional(),
   summary: localizedSummary,
   year: z.int().min(2000).max(2100).nullable(),
   status: z.enum(STATUSES),

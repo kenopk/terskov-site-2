@@ -4,9 +4,12 @@
  *
  * Замер — скользящее окно кадров переднего плана: не учитываются кадры скрытой вкладки и паузы > 100 мс
  * (троттлинг rAF фонового окна, сборка мусора, просыпание вкладки). Снижение — среднее И медиана окна
- * дольше порога; после шага окно очищается и действует пауза. Возврат — 5 с подряд с запасом
- * (среднее ≤ 0,9 порога, 90-й перцентиль ≤ порога) → шаг вверх, не выше стартового уровня; если после
- * возврата снова медленно — следующий возврат ждёт вдвое дольше (5 → 10 → 20 с…).
+ * дольше порога; после шага окно очищается и действует пауза. Возврат (раунд 2, живая проверка: качество
+ * застревало на уровне 1 — на 60 Гц одиночные «рывки» обнуляли счётчик «5 с подряд») — запас копится, пока
+ * окно здорово (медиана ≤ 0,85 порога и среднее ≤ порога), рывок не обнуляет, а списывает вдвое; 5 с запаса →
+ * шаг вверх. Плюс «проба»: если 15 с на сниженном уровне снижать нечего (среднее ≤ порога), шаг вверх всё равно —
+ * просадка вернёт обратно. Не выше стартового уровня; если после возврата снова медленно — следующий возврат
+ * и проба ждут вдвое дольше (5 → 10 → 20 с…, проба 15 → 30 → 60 с).
  * Чистая логика (tests/scene/quality.test.ts).
  */
 export interface QualityState {
@@ -31,8 +34,10 @@ export interface GovernorOpts {
   desktop?: boolean;
   /** кадры длиннее — паузы, не считаются, мс */
   gapMs?: number;
-  /** сколько мс подряд с запасом до возврата */
+  /** сколько мс запаса до возврата */
   recoverMs?: number;
+  /** проба вверх после стольких мс на сниженном уровне без просадки */
+  probeMs?: number;
 }
 
 export interface GovernorStats {
@@ -83,6 +88,8 @@ export class QualityGovernor {
   private cooldownMs = 0;
   private headroomMs = 0;
   private recoverNeedMs: number;
+  private probeNeedMs: number;
+  private levelMs = 0;
   private lastUpAt = -Infinity;
   private clockMs = 0;
 
@@ -90,6 +97,7 @@ export class QualityGovernor {
     this.o = {
       gapMs: 100,
       recoverMs: 5000,
+      probeMs: 15000,
       low: false,
       desktop: false,
       ...o,
@@ -103,6 +111,7 @@ export class QualityGovernor {
     } else this.idx = 0;
     this.minIdx = this.idx;
     this.recoverNeedMs = this.o.recoverMs;
+    this.probeNeedMs = this.o.probeMs;
   }
 
   get state(): QualityState {
@@ -126,6 +135,7 @@ export class QualityGovernor {
   frame(deltaMs: number, hidden = false): QualityState | null {
     if (hidden || !(deltaMs > 0) || deltaMs > this.o.gapMs) return null;
     this.clockMs += deltaMs;
+    this.levelMs += deltaMs;
     const thr = this.o.frameMsThreshold;
     this.win.push(deltaMs);
     if (this.win.length > this.o.framesWindow) this.win.shift();
@@ -137,22 +147,25 @@ export class QualityGovernor {
     const sorted = [...this.win].sort((a, b) => a - b);
     const mean = this.win.reduce((s, x) => s + x, 0) / this.win.length;
     const median = sorted[Math.floor(sorted.length / 2)]!;
-    const p90 = sorted[Math.floor(sorted.length * 0.9)]!;
 
     // снижение
     if (mean > thr && median > thr) {
       this.headroomMs = 0;
       if (this.exhausted) return null;
       // откат сразу после возврата — следующий возврат вдвое позже
-      if (this.clockMs - this.lastUpAt < this.o.recoverMs * 1.5) this.recoverNeedMs = Math.min(this.recoverNeedMs * 2, 60000);
+      if (this.clockMs - this.lastUpAt < this.o.recoverMs * 1.5) {
+        this.recoverNeedMs = Math.min(this.recoverNeedMs * 2, 60000);
+        this.probeNeedMs = Math.min(this.probeNeedMs * 2, 120000);
+      }
       this.idx++;
       this.afterChange();
       return this.state;
     }
-    // запас
-    if (mean <= thr * 0.9 && p90 <= thr) this.headroomMs += deltaMs;
-    else this.headroomMs = 0;
-    if (this.idx > this.minIdx && this.headroomMs >= this.recoverNeedMs) {
+    // запас: здоровое окно копит, рывки списывают вдвое (не обнуляют — иначе на 60 Гц возврата не бывает)
+    if (median <= thr * 0.85 && mean <= thr) this.headroomMs += deltaMs;
+    else this.headroomMs = Math.max(0, this.headroomMs - 2 * deltaMs);
+    const probe = mean <= thr && this.levelMs >= this.probeNeedMs;
+    if (this.idx > this.minIdx && (this.headroomMs >= this.recoverNeedMs || probe)) {
       this.idx--;
       this.lastUpAt = this.clockMs;
       this.afterChange();
@@ -164,6 +177,7 @@ export class QualityGovernor {
   private afterChange(): void {
     this.win = [];
     this.headroomMs = 0;
+    this.levelMs = 0;
     this.cooldownMs = 1000;
   }
 }

@@ -15,10 +15,10 @@ import type { Content } from '../../src/content/content.ts';
 import { LANGS } from '../../src/content/schema.ts';
 import { type ImageRef, type RenderContext, render404, renderPage, renderRobots, renderRootIndex, renderSitemap } from '../../src/render/pages.ts';
 import { ROUTES, routePath } from '../../src/shared/routes.ts';
+import { renderStyledResume } from '../resume/resume.ts';
 import { type BuildConfig, resolveConfig } from './config.ts';
 import { readContent } from './content-fs.ts';
 import { generateImages, srcset } from './images.ts';
-import { findPdfFonts, renderResumePdf } from './pdf.ts';
 import { previewDroneModel, projectMedia } from './project-media.ts';
 
 export type BuildMode = 'full' | 'preview';
@@ -231,9 +231,10 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
     write(join(outDir, 'robots.txt'), renderRobots(config));
     write(join(outDir, '.nojekyll'), '');
     log('✔ HTML: ru/en × главная, проекты, авторы + корень, 404, sitemap, robots');
-    const pdfFonts = findPdfFonts(root);
-    for (const lang of LANGS) await renderResumePdf(content, lang, join(outDir, `resume-${lang}.pdf`), pdfFonts, `${config.siteUrl}${lang}/`);
-    log(`✔ PDF: resume-ru.pdf, resume-en.pdf${pdfFonts.temporary ? `  (ВРЕМЕННЫЙ шрифт: ${pdfFonts.regular})` : ''}`);
+    // PDF-резюме в стиле сайта (R39): scripts/resume/resume.ts. Портрет владельца берётся готовым
+    // (assets/images/owner/portrait.png) и попадает ТОЛЬКО в PDF — в dist/assets его нет.
+    for (const lang of LANGS) await renderStyledResume({ root, lang, outFile: join(outDir, `resume-${lang}.pdf`), siteUrl: config.siteUrl });
+    log('✔ PDF: resume-ru.pdf, resume-en.pdf (стиль сайта)');
   }
 
   // Вес до загрузки модели (ТЗ ≤ 1,5 МБ): HTML главной + все JS/CSS/шрифты из static/ (включая чанк сцены) + постер

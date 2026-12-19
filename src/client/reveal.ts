@@ -109,7 +109,8 @@ export function initReveals(opts: { order: SectionId[]; reduced: boolean; root?:
 
   // Плашки въезжают со своего края по прокрутке (UX scroll-scenario-v2 разд. 5, «эстафета»)
   if (!reduced) {
-    root.querySelectorAll<HTMLElement>('.section:not(.hero) .plate').forEach((plate) => {
+    // заголовок «Проекты» сращён с плашкой fact70 (B13) — свой сдвиг дал бы ступеньку на шве
+    root.querySelectorAll<HTMLElement>('.section:not(.hero) .plate:not(.showcase__plate)').forEach((plate) => {
       const side = plate.dataset.plate;
       const bg = plate.querySelector<HTMLElement>('.plate__bg');
       if (!bg || side === 'center') return;

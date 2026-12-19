@@ -297,3 +297,59 @@ export function showcaseJoints(tracks: readonly TrackGeom[], vh: number): number
   }
   return out;
 }
+
+/**
+ * Передача кадра на стыке проектов (раунд 2, N2): в кадре одна модель и один HUD. Уходящая модель A гаснет
+ * ДО середины стыка (`showcaseJoints`), входящая B проявляется ПОСЛЕ неё — строго последовательно, с зазором
+ * 2·gap, в котором на экране только облачная гряда (дымка). Окна не короче minW и не длиннее maxW высоты окна;
+ * по возможности — вне пина (A гаснет после своего пина, B проявляется до своего).
+ * Последний проект гаснет сразу после своего пина (на «Все проекты» не наезжает).
+ */
+export const HANDOFF = { gapVh: 0.02, minVh: 0.12, maxVh: 0.3, lastVh: 0.3 };
+
+export interface Handoff {
+  /** [начало; конец] проявления, scrollY; null — первый проект (проявление по входу, как раньше) */
+  fadeIn: [number, number] | null;
+  /** [начало; конец] ухода, scrollY */
+  fadeOut: [number, number] | null;
+}
+
+export function handoffWindows(tracks: readonly TrackGeom[], vh: number, joints: readonly number[] = showcaseJoints(tracks, vh)): Handoff[] {
+  const H = HANDOFF;
+  const gap = H.gapVh * vh;
+  const lim = (x: number) => clamp(x, H.minVh * vh, H.maxVh * vh);
+  return tracks.map((t, i) => {
+    const pinStart = t.top;
+    const pinEnd = t.top + t.height - vh;
+    let fadeIn: Handoff['fadeIn'] = null;
+    let fadeOut: Handoff['fadeOut'] = null;
+    if (i > 0 && joints[i - 1] != null) {
+      const j = joints[i - 1]!;
+      fadeIn = [j + gap, j + gap + lim(pinStart - j - gap)];
+    }
+    if (i < tracks.length - 1 && joints[i] != null) {
+      const j = joints[i]!;
+      fadeOut = [j - gap - lim(j - gap - pinEnd), j - gap];
+    } else if (i === tracks.length - 1) {
+      fadeOut = [pinEnd, pinEnd + H.lastVh * vh];
+    }
+    return { fadeIn, fadeOut };
+  });
+}
+
+const smooth = (x: number) => x * x * (3 - 2 * x);
+
+/** Множитель видимости модели проекта 0…1 по окнам передачи кадра. */
+export function handoffGate(scrollY: number, h: Handoff): number {
+  let g = 1;
+  if (h.fadeIn) g *= smooth(seg(scrollY, h.fadeIn[0], h.fadeIn[1]));
+  if (h.fadeOut) g *= 1 - smooth(seg(scrollY, h.fadeOut[0], h.fadeOut[1]));
+  return g;
+}
+
+/** Чей кадр сейчас: индекс проекта между соседними стыками (до первого стыка — 0, после последнего — n − 1). */
+export function showcaseOwner(scrollY: number, joints: readonly number[]): number {
+  let i = 0;
+  while (i < joints.length && scrollY >= joints[i]!) i++;
+  return i;
+}

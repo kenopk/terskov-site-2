@@ -395,10 +395,17 @@ const featuredOf = (c: RenderContext) => c.content.projects.filter((p) => p.feat
 
 // ---------- витрина проектов (R29/R30) ----------
 
-/** Запасной кадр витрины (без WebGL, reduced motion, пока модель грузится): img с размерами — без CLS. */
+/**
+ * Запасной кадр витрины (без WebGL, reduced motion, модель не загрузилась): img с размерами — без CLS.
+ * N6 (раунд 2): без src — адрес в data-src, страница ставит src, только когда кадр нужен (src/client/showcase.ts →
+ * armStills); при работающей сцене ≈1 МБ рендеров не грузится. Без JS — общий вид в <noscript>.
+ */
 function exhibitStill(img: ImageRef | undefined, kind: 'hero' | 'exploded' | 'action'): string {
   if (!img) return '';
-  return `<img${attrs({ class: `exhibit__still exhibit__still--${kind}`, src: img.src, width: img.width, height: img.height, alt: '', loading: 'lazy', decoding: 'async', 'data-exhibit-still': kind })}>`;
+  const a = { class: `exhibit__still exhibit__still--${kind}`, width: img.width, height: img.height, alt: '', loading: 'lazy', decoding: 'async', 'data-exhibit-still': kind };
+  const deferred = `<img${attrs({ ...a, 'data-src': img.src })}>`;
+  const { 'data-exhibit-still': _k, ...plain } = a;
+  return kind === 'hero' ? `${deferred}<noscript><img${attrs({ ...plain, src: img.src })}></noscript>` : deferred;
 }
 
 /** Кнопки репозитория: одна ссылка — «Репозиторий ↗»; несколько — по подписи каждой; нет — «Репозиторий скоро». */

@@ -6,6 +6,9 @@ export function flightController() {
   const m = new Model('flight-controller', { ru: 'Полётный контроллер', en: 'Flight controller' });
   m.view = { yaw: -32, elev: 32, exploded: { elev: 30 } };
   const S = 36;
+  // разлёт по диагонали «снизу-слева → вверх-вправо» (С-3Д3): крепёж уходит влево-вниз, компоненты и винты — вправо-вверх,
+  // подъём небольшой — разнесённый вид шире, чем выше
+  const FX = { mount: -32, mountY: -12, comp: 42, compY: 12, screwY: 20 };
   const t = 1.6;
   const H = 15.25;
   const holes = [-1, 1].flatMap((sx) => [-1, 1].map((sz) => ({ x: sx * H, z: sz * H, d: 3.2, ring: 1.0 })));
@@ -59,18 +62,18 @@ export function flightController() {
   ]));
 
   // ---------- компоненты
-  const mcu = m.part('mcu', 'components', [0, 15, 0], 2);
+  const mcu = m.part('mcu', 'components', [FX.comp, FX.compY + 6, 0], 2);
   const q = qfp(10, 16, 0.5, 1.4, 1.0);
   put(mcu, q, { body: 'ic', leads: 'tin', mark: 'ic_mark' });
 
-  const sensor = m.part('sensor', 'components', [0, 10, 0], 3);
+  const sensor = m.part('sensor', 'components', [FX.comp, FX.compY + 3, 0], 3);
   put(sensor, qfn(3, 3, 0.9, -8.4, 6.6, 4), { body: 'ic', pads: 'tin' });
   sensor.add('ic_mark', place(lathe([[0, 0], [0.18, 0], [0.18, 0.01], [0, 0.01]], 12), at(-9.4, 0.93, 7.6)));
 
-  const xtal = m.part('crystal', 'components', [0, 10, 0], 3);
+  const xtal = m.part('crystal', 'components', [FX.comp, FX.compY + 3, 0], 3);
   put(xtal, crystal(7.8, -6.2, { w: 3.2, l: 2.5, h: 0.75 }), { can: 'steel', base: 'ceramic' });
 
-  const pas = m.part('passives', 'components', [0, 6, 0], 4);
+  const pas = m.part('passives', 'components', [FX.comp, FX.compY, 0], 4);
   const bodies = [];
   const ends = [];
   const caps = [];
@@ -98,7 +101,7 @@ export function flightController() {
   pas.add('tin', merge(leds.map((l) => l.ends)));
 
   // ---------- разъёмы
-  const u = m.part('usb', 'connectors', [0, 2, 9], 3);
+  const u = m.part('usb', 'connectors', [FX.comp, FX.compY, 6], 3);
   put(u, usb(0, S / 2 - 3.3, { w: 8.9, h: 3.2, l: 7.4 }), { shell: 'steel', mouth: 'plastic_black', tongue: 'plastic_black' });
   const conn = (name, x, z, rot, n, ex) => {
     const p = m.part(name, 'connectors', ex, 3);
@@ -106,11 +109,11 @@ export function flightController() {
     put(p, j, { housing: 'plastic_white', hole: 'plastic_black', pins: 'tin' });
     return p;
   };
-  conn('connector_left_a', -15.0, -5.5, -Math.PI / 2, 6, [-8, 2, 0]);
-  conn('connector_left_b', -15.0, 5.0, -Math.PI / 2, 4, [-8, 2, 0]);
-  conn('connector_right_a', 15.0, -5.5, Math.PI / 2, 6, [8, 2, 0]);
-  conn('connector_right_b', 15.0, 5.0, Math.PI / 2, 4, [8, 2, 0]);
-  conn('connector_back', 0, -14.6, Math.PI, 8, [0, 2, -8]);
+  conn('connector_left_a', -15.0, -5.5, -Math.PI / 2, 6, [FX.comp - 4, FX.compY, 0]);
+  conn('connector_left_b', -15.0, 5.0, -Math.PI / 2, 4, [FX.comp - 4, FX.compY, 0]);
+  conn('connector_right_a', 15.0, -5.5, Math.PI / 2, 6, [FX.comp + 5, FX.compY, 0]);
+  conn('connector_right_b', 15.0, 5.0, Math.PI / 2, 4, [FX.comp + 5, FX.compY, 0]);
+  conn('connector_back', 0, -14.6, Math.PI, 8, [FX.comp, FX.compY, -6]);
 
   // ---------- демпфирующие стойки (отдельный слой)
   const grom = lathe([
@@ -131,9 +134,9 @@ export function flightController() {
     screws.push(place(screw, at(h.x, 2.5, h.z)));
     sockets.push(place(socket, at(h.x, 4.41, h.z)));
   }
-  m.part('dampers', 'extras', [0, -6, 0], 2).add('rubber', merge(grommets), null, 50);
-  m.part('standoffs', 'extras', [0, -10, 0], 1).add('aluminium', merge(stand), null, 50);
-  const sc = m.part('screws', 'extras', [0, 19, 0], 1);
+  m.part('dampers', 'extras', [FX.mount, FX.mountY + 4, 0], 2).add('rubber', merge(grommets), null, 50);
+  m.part('standoffs', 'extras', [FX.mount, FX.mountY - 2, 0], 1).add('aluminium', merge(stand), null, 50);
+  const sc = m.part('screws', 'extras', [FX.comp, FX.screwY, 0], 1);
   sc.add('steel_dark', merge(screws), null, 50);
   sc.add('ic', merge(sockets));
 

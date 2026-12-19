@@ -27,9 +27,9 @@ jobs:
           node-version: '22' # нужен >= 22.18: скрипты .ts запускаются без сборки (type stripping)
           cache: npm
 
-      # Запасной шрифт с кириллицей для PDF (основной — Commissioner из npm @expo-google-fonts/commissioner).
-      - name: Install DejaVu fonts (PDF)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      # PDF-резюме (scripts/resume/resume.ts): шрифты Commissioner из npm @expo-google-fonts/commissioner,
+      # pdfkit + sharp (готовые бинарники linux-x64). Системных пакетов не нужно; python не вызывается —
+      # портрет берётся готовым из assets/images/owner/portrait.png.
 
       - id: pages
         uses: actions/configure-pages@v5
