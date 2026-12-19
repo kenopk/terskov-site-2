@@ -3,6 +3,10 @@
     "ru": "Прошивка модуля BSync на российском МК К1921ВГ015",
     "en": "Flashing the BSync module on the Russian K1921VG015 MCU"
   },
+  "shortTitle": {
+    "ru": "BSync",
+    "en": "BSync"
+  },
   "summary": {
     "ru": "Прошивка модуля на российском микроконтроллере.",
     "en": "Flashing a module built on a Russian microcontroller."

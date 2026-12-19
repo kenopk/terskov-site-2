@@ -3,6 +3,10 @@
     "ru": "Электронный симулятор схем на Qt",
     "en": "Electronic circuit simulator built with Qt"
   },
+  "shortTitle": {
+    "ru": "Симулятор схем на Qt",
+    "en": "Circuit simulator built with Qt"
+  },
   "summary": {
     "ru": "Программа на C++ и Qt для моделирования электронных схем.",
     "en": "A C++ and Qt program for simulating electronic circuits."

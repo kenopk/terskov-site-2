@@ -1,11 +1,15 @@
 /**
- * Выноски на крупном плане (motion B2, UX callouts-v2): бирки — элементы страницы (ctx.callouts.items,
- * один список для диктора и для глаз), сцена ставит их transform в колонках по краям; линии и точки —
- * SVG в ctx.layer, по проекции якоря каждый кадр. Бирки стоят, двигаются только точка и линия.
+ * Выноски на крупном плане (motion B2, UX callouts-v2, R34): бирки — элементы страницы (ctx.callouts.items,
+ * один список для диктора и для глаз), сцена ставит их transform снаружи экранного габарита дрона —
+ * рядами сверху/снизу (дрон широкий) или колонками по бокам — без наложений (core/label-layout.ts);
+ * лишние скрываются. Линии и точки — SVG в ctx.layer, по проекции якоря каждый кадр. Бирки стоят,
+ * двигаются только точка и линия. Только transform/opacity — без сдвига раскладки (CLS 0).
  */
 import type { CalloutItem } from '../../client/scene-contract.ts';
 import { calloutProgress, type CalloutPhase } from '../core/choreo.ts';
 import type { Ease } from '../core/easing.ts';
+import { layoutLabels, type LabelSide } from '../core/label-layout.ts';
+import type { Rect as R } from '../core/rect.ts';
 import { clamp } from '../core/vec.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -21,7 +25,9 @@ export interface CalloutTokensLike {
 
 interface Slot {
   item: CalloutItem;
-  side: -1 | 1;
+  side: LabelSide;
+  visible: boolean;
+  attach: { x: number; y: number };
   x: number;
   y: number;
   w: number;
@@ -58,52 +64,45 @@ export class CalloutOverlay {
     return this.items.length;
   }
 
-  /** Перераскладка колонок (на входе в крупный план, resize, смена языка). anchors — экранные точки якорей. */
-  layout(anchors: Map<string, { x: number; y: number }>, droneCenterX: number, vw: number, vh: number, nameRect: Rect | null): void {
+  /**
+   * Перераскладка (на входе в крупный план, resize, смена языка). anchors — экранные точки якорей,
+   * drone — экранный габарит дрона, obstacles — шапка, полоса кнопки, имя (если видно).
+   */
+  layout(anchors: Map<string, { x: number; y: number }>, drone: R, vw: number, vh: number, obstacles: R[] = []): void {
     this.svg.replaceChildren();
-    const margin = Math.max(24, Math.round(vw * 0.055));
-    const gap = 14;
-    const topLimit = Math.max(vh * 0.34, nameRect ? nameRect.bottom + 40 : 0);
-    const bottomLimit = vh * 0.9;
-    const cols: Record<-1 | 1, Slot[]> = { [-1]: [], [1]: [] } as Record<-1 | 1, Slot[]>;
-    for (const item of this.items) {
-      const a = anchors.get(item.anchor);
-      const side: -1 | 1 = a && a.x < droneCenterX ? -1 : 1;
-      const w = item.el.offsetWidth || 240;
-      const h = item.el.offsetHeight || 64;
-      const mk = (cls: string, stroke: string, width: number) => {
-        const p = document.createElementNS(SVG_NS, 'path');
-        p.setAttribute('class', cls);
-        p.setAttribute('fill', 'none');
-        p.setAttribute('stroke', stroke);
-        p.setAttribute('stroke-width', String(width));
-        p.setAttribute('stroke-linejoin', 'round');
-        p.setAttribute('stroke-linecap', 'round');
-        return p;
-      };
+    const margin = Math.max(16, Math.round(vw * 0.02));
+    const mk = (cls: string, stroke: string, width: number) => {
+      const p = document.createElementNS(SVG_NS, 'path');
+      p.setAttribute('class', cls);
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke', stroke);
+      p.setAttribute('stroke-width', String(width));
+      p.setAttribute('stroke-linejoin', 'round');
+      p.setAttribute('stroke-linecap', 'round');
+      return p;
+    };
+    const sizes = this.items.map((item) => ({ w: item.el.offsetWidth || 204, h: item.el.offsetHeight || 64 }));
+    const cx = (drone.left + drone.right) / 2;
+    const cy = (drone.top + drone.bottom) / 2;
+    const out = layoutLabels(
+      this.items.map((item, i) => {
+        const a = anchors.get(item.anchor) ?? { x: cx, y: cy };
+        return { id: item.anchor, ax: a.x, ay: a.y, w: sizes[i]!.w, h: sizes[i]!.h };
+      }),
+      drone,
+      { w: vw, h: vh },
+      { margin, gap: 14, obstacles, scales: [1] },
+    );
+    this.slots = this.items.map((item, i) => {
+      const o = out[i]!;
       const halo = mk('scene-leader__halo', 'rgb(var(--plate, 245 248 255))', 3.5);
       const path = mk('scene-leader__line', 'var(--ink, #0B1E6B)', 1.25);
       const dot = document.createElementNS(SVG_NS, 'g');
       dot.innerHTML =
         '<circle r="6" fill="rgb(var(--plate, 245 248 255))"/><circle r="4.5" fill="var(--ink, #0B1E6B)"/><circle r="3" fill="var(--signal, #FF4F00)"/>';
       this.svg.append(halo, path, dot);
-      cols[side].push({ item, side, x: 0, y: a?.y ?? vh / 2, w, h, path, halo, dot });
-    }
-    for (const side of [-1, 1] as const) {
-      const col = cols[side].sort((a, b) => a.y - b.y);
-      if (!col.length) continue;
-      const total = col.reduce((s, c) => s + c.h, 0) + gap * (col.length - 1);
-      const mean = col.reduce((s, c) => s + c.y, 0) / col.length;
-      let y = clamp(mean - total / 2, topLimit, Math.max(topLimit, bottomLimit - total));
-      for (const c of col) {
-        c.x = side < 0 ? margin : vw - margin - c.w;
-        c.y = y;
-        y += c.h + gap;
-      }
-    }
-    this.slots = [...cols[-1], ...cols[1]];
-    // индекс появления — по исходному порядку
-    this.slots.sort((a, b) => this.items.indexOf(a.item) - this.items.indexOf(b.item));
+      return { item, side: o.side, visible: o.visible, attach: o.attach, x: o.x, y: o.y, w: o.w, h: o.h, path, halo, dot };
+    });
     this.laidOut = true;
   }
 
@@ -118,7 +117,7 @@ export class CalloutOverlay {
   /** Прямоугольники бирок (для «пауза, пока указатель над выноской»). */
   hit(x: number, y: number): boolean {
     if (!this.visible) return false;
-    return this.slots.some((s) => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
+    return this.slots.some((s) => s.visible && x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
   }
 
   /** Кадр: phase — состояние выносок из хореографии; anchors — экранные точки якорей сейчас. */
@@ -136,9 +135,19 @@ export class CalloutOverlay {
       const dot = show ? eases.snap(pr.dot) : pr.dot;
       const line = show ? eases.enter(pr.line) : pr.line;
       const plaque = show ? eases.gust(pr.plaque) : pr.plaque;
+      if (!s.visible) {
+        // не поместилась без наложений — скрыта (остаётся в DOM для диктора)
+        s.item.el.classList.remove('is-on');
+        s.path.setAttribute('d', '');
+        s.halo.setAttribute('d', '');
+        s.dot.setAttribute('opacity', '0');
+        return;
+      }
       // бирка: прилетает от дрона наружу на 16 px; уходит к дрону на 8 px
-      const off = show ? (1 - plaque) * 16 * s.side * -1 : (1 - plaque) * 8 * s.side * -1;
-      s.item.el.style.transform = `translate3d(${(s.x + off).toFixed(1)}px, ${s.y.toFixed(1)}px, 0)`;
+      const dx = s.side === 'left' ? -1 : s.side === 'right' ? 1 : 0;
+      const dy = s.side === 'top' ? -1 : s.side === 'bottom' ? 1 : 0;
+      const k = show ? (1 - plaque) * 16 : (1 - plaque) * 8;
+      s.item.el.style.transform = `translate3d(${(s.x - dx * k).toFixed(1)}px, ${(s.y - dy * k).toFixed(1)}px, 0)`;
       s.item.el.classList.toggle('is-on', plaque > 0.02);
       if (!a || line <= 0.001) {
         s.path.setAttribute('d', '');
@@ -146,10 +155,10 @@ export class CalloutOverlay {
         s.dot.setAttribute('opacity', '0');
         return;
       }
-      // ломаная: от полки бирки (низ) — горизонталь 24 px к дрону — прямой к якорю; растёт от якоря
-      const shelfX = s.side < 0 ? s.x + s.w : s.x;
-      const shelfY = s.y + s.h;
-      const elbowX = shelfX - s.side * 24;
+      // ломаная: от точки крепления бирки (боковые — «полка» внизу с горизонталью 24 px к дрону) — к якорю; растёт от якоря
+      const shelfX = s.attach.x;
+      const shelfY = s.attach.y;
+      const elbowX = dx !== 0 ? shelfX - dx * 24 : shelfX;
       const pts: [number, number][] = [[a.x, a.y], [elbowX, shelfY], [shelfX, shelfY]];
       const segLen = (p: [number, number], q: [number, number]) => Math.hypot(q[0] - p[0], q[1] - p[1]);
       const L1 = segLen(pts[0]!, pts[1]!);

@@ -96,6 +96,13 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
     return accessors.length - 1;
   }
 
+  // UV (float32): только у сеток, которым сцена кладёт текстуру (экран OLED)
+  function uvAccessor(arr) {
+    const view = pushView(new Float32Array(arr), ARRAY_BUFFER);
+    accessors.push({ bufferView: view, componentType: FLOAT, count: arr.length / 2, type: 'VEC2' });
+    return accessors.length - 1;
+  }
+
   function indexAccessor(idx, vertexCount) {
     const typed = vertexCount < 65536 ? new Uint16Array(idx) : new Uint32Array(idx);
     const view = pushView(typed, ELEMENT_ARRAY_BUFFER);
@@ -136,10 +143,12 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
         if (!geometry.index) throw new Error(`${n.name}: geometry must be indexed`);
         const mi = matIndex.get(material);
         if (mi === undefined) throw new Error(`${n.name}: unknown material ${material}`);
+        const uv = geometry.getAttribute('uv');
         return {
           attributes: {
             POSITION: quantizePositions ? posI16Accessor(Array.from(pos.array), S) : vecAccessor(Array.from(pos.array), true),
             NORMAL: quantizeNormals ? normalI8Accessor(Array.from(nor.array)) : vecAccessor(Array.from(nor.array), false),
+            ...(uv ? { TEXCOORD_0: uvAccessor(Array.from(uv.array)) } : {}),
           },
           indices: indexAccessor(Array.from(geometry.index.array), pos.count),
           material: mi,
@@ -155,10 +164,19 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
   }
 
   const rootIndex = addNode(root);
+  const extUsed = [];
+  const extRequired = [];
+  if (quantizeNormals || quantizePositions) {
+    extUsed.push('KHR_mesh_quantization');
+    extRequired.push('KHR_mesh_quantization');
+  }
+  // emissiveStrength (в т.ч. 0 — «погашено, сцена зажжёт»): KHR_materials_emissive_strength, не обязательное
+  if (materials.some((m) => m.emissiveStrength !== undefined)) extUsed.push('KHR_materials_emissive_strength');
 
   const json = {
     asset: { version: '2.0', generator },
-    ...(quantizeNormals || quantizePositions ? { extensionsUsed: ['KHR_mesh_quantization'], extensionsRequired: ['KHR_mesh_quantization'] } : {}),
+    ...(extUsed.length ? { extensionsUsed: extUsed } : {}),
+    ...(extRequired.length ? { extensionsRequired: extRequired } : {}),
     scene: 0,
     scenes: [{ name: 'Scene', nodes: [rootIndex] }],
     nodes,
@@ -175,6 +193,7 @@ export function writeGlb(root, materials, { generator = 'site-rezume-v2 scripts/
       if (m.alphaMode && m.alphaMode !== 'OPAQUE') out.alphaMode = m.alphaMode;
       if (m.doubleSided) out.doubleSided = true;
       if (m.emissive) out.emissiveFactor = m.emissive;
+      if (m.emissiveStrength !== undefined) out.extensions = { KHR_materials_emissive_strength: { emissiveStrength: m.emissiveStrength } };
       if (m.extras) out.extras = m.extras;
       return out;
     }),

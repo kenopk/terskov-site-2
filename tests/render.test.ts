@@ -92,7 +92,24 @@ describe('renderPage: главная', () => {
     expect(repo.getAttribute('target')).toBe('_blank');
     expect(repo.querySelector('[data-i18n="ui.repo"]')).not.toBeNull();
     expect(one.querySelector('[data-exhibit-stage]')?.getAttribute('aria-hidden')).toBe('true');
-    expect(one.getAttribute('style')).toMatch(/--exhibit-h:\d+/);
+    // R35: без shortTitle крупно — полное название, подзаголовок пуст (скрыт CSS); прогресс — внутри плашки
+    expect(one.querySelector('h3.exhibit__title')?.getAttribute('data-i18n')).toBe('project.one-repo.shortTitle');
+    expect(one.querySelector('.exhibit__subtitle')?.textContent).toBe('');
+    expect(one.querySelector('.plate .exhibit__rail .exhibit__progress')).not.toBeNull();
+    // токены высоты/перекрытия — переменными на секции витрины, не на каждой статье
+    expect(one.hasAttribute('style')).toBe(false);
+    expect(doc.getElementById('projects')?.getAttribute('style')).toMatch(/--exhibit-h-wide:\d+;--exhibit-overlap-wide:\d+;--exhibit-h-stacked:\d+/);
+    // shortTitle: крупно короткое, мелко полное (и в словаре обоих языков)
+    const content = sampleContent();
+    content.projects[0]!.shortTitle = { ru: 'Один', en: 'One' };
+    content.projects[0]!.title = { ru: 'Один проект', en: 'One project' };
+    const d = parse(renderPage(ctx({ content })));
+    const ex = d.querySelector('[data-exhibit="one-repo"]')!;
+    expect(ex.querySelector('h3.exhibit__title')?.textContent).toBe('Один');
+    expect(ex.querySelector('.exhibit__subtitle')?.textContent).toBe('Один проект');
+    const dict = JSON.parse(d.getElementById('site-data')!.textContent!).dict;
+    expect(dict.en['project.one-repo.shortTitle']).toBe('One');
+    expect(dict.en['project.one-repo.titleSub']).toBe('One project');
     // несколько ссылок — по кнопке на каждую
     expect(doc.querySelectorAll('[data-exhibit="many"] a.exhibit__repo')).toHaveLength(3);
   });
@@ -102,19 +119,19 @@ describe('renderPage: главная', () => {
     content.projects[0]!.media = {
       model: { file: 'assets/models/projects/one-repo/model.glb', path: 'assets/models/projects/one-repo/model.glb' },
       temporary: true,
-      renders: { hero: { file: 'a', path: 'a' }, exploded: { file: 'b', path: 'b' } },
+      renders: { hero: { file: 'a', path: 'a' }, exploded: { file: 'b', path: 'b' }, action: { file: 'c', path: 'c' } },
     };
     const d = parse(renderPage(ctx({
       content,
       assets: {
         scripts: [], styles: [],
-        exhibits: { 'one-repo': { model: 'assets/models/projects/one-repo/model.glb', temporary: true, hero: { src: '/repo/h.webp', width: 1200, height: 800 }, exploded: { src: '/repo/e.webp', width: 1200, height: 800 } } },
+        exhibits: { 'one-repo': { model: 'assets/models/projects/one-repo/model.glb', temporary: true, hero: { src: '/repo/h.webp', width: 1200, height: 800 }, exploded: { src: '/repo/e.webp', width: 1200, height: 800 }, action: { src: '/repo/x.webp', width: 1200, height: 800 } } },
       },
     })));
     const one = d.querySelector('[data-exhibit="one-repo"]')!;
     expect(one.getAttribute('data-model-state')).toBe('pending');
     const imgs = [...one.querySelectorAll('img.exhibit__still')];
-    expect(imgs).toHaveLength(2);
+    expect(imgs.map((i) => i.getAttribute('data-exhibit-still'))).toEqual(['hero', 'exploded', 'action']);
     for (const img of imgs) {
       expect(img.getAttribute('loading')).toBe('lazy');
       expect(img.getAttribute('width')).toBe('1200');

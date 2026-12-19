@@ -111,6 +111,7 @@ function boot() {
     models: d.showcase ?? [],
     assetUrl,
     onActive: (slug, active) => events.emit('showcase', { slug, active }),
+    t: (k) => i18n.t(k),
   });
 
   // R31: «Включить анимацию» / «Пауза анимации»
@@ -201,7 +202,7 @@ function boot() {
   let firstVisit = true;
   try { firstVisit = !sessionStorage.getItem('drone.closeup.seen'); } catch { /* песочница */ }
   const ctx: SceneContext = {
-    version: 3,
+    version: 4,
     data: d,
     getLang: () => i18n.lang,
     t: (k) => i18n.t(k),
@@ -214,6 +215,8 @@ function boot() {
       droneSlot: document.querySelector<HTMLElement>('[data-drone-slot]')!,
       sections,
       droneX: Object.fromEntries(Object.entries(SECTION_LAYOUT).map(([k, v]) => [k, v.droneX])) as SceneContext['layout']['droneX'],
+      // v4: плашки текста — дрон их обходит (сцена меряет rect в тике; набор плашек на странице постоянен)
+      plates: [...document.querySelectorAll<HTMLElement>('[data-plate]')],
     },
     showcase: { items: showcase.items },
     callouts: { root: drone.root, items: drone.items, setMode: drone.setMode },
@@ -248,6 +251,8 @@ function boot() {
       },
       firstFrame: () => root.classList.add('scene-ready'),
       exhibit: (slug, state) => showcase.setState(slug, state),
+      // v4 (С-ФС11): габарит дрона на крупном плане → кнопка «Вернуть» вне его
+      modelRect: (target, rect) => { if (target === 'drone') drone.setModelRect(rect); },
     },
   };
 

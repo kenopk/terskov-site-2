@@ -40,6 +40,14 @@ export const PALETTE = {
   screen_line: { hex: '#bfeaff', metallic: 0, roughness: 0.5, emissive: '#8fdcff' },
   screen_accent: { hex: '#ff7a3d', metallic: 0, roughness: 0.5, emissive: '#ff4f00' },
   led_lens: { hex: '#f4f1ea', metallic: 0, roughness: 0.2 },
+  // ---- R36 «действие устройства»: материалы, которые зажигает сцена. В файле emissiveStrength = 0
+  // (KHR_materials_emissive_strength → в Three.js emissiveIntensity = 0), цвет свечения уже задан;
+  // glow — подсказка сцене: рекомендуемая интенсивность во время действия.
+  finger: { hex: '#ebe6df', metallic: 0, roughness: 0.78 }, // стилизованный палец: светлый матовый «клей»
+  sensor_glow: { hex: '#c9d6df', metallic: 0, roughness: 0.32, emissive: '#3fb8ff', emissiveStrength: 0, glow: 3 }, // световод вокруг сенсора
+  lock_led: { hex: '#dfeee2', metallic: 0, roughness: 0.18, emissive: '#2bff6a', emissiveStrength: 0, glow: 4 }, // светодиод «замок открыт»
+  led_glow: { hex: '#dfeee2', metallic: 0, roughness: 0.18, emissive: '#2bff6a', emissiveStrength: 0, glow: 4 }, // светодиод считывателя
+  oled_screen_mat: { hex: '#04060a', metallic: 0, roughness: 0.16, emissive: '#bfeeff', emissiveStrength: 0, glow: 2.2 }, // активная зона OLED (UV 0..1)
 };
 
 export function gltfMaterials(used) {
@@ -48,6 +56,8 @@ export function gltfMaterials(used) {
     if (!p) throw new Error(`нет материала ${name}`);
     const m = { name, baseColor: [...lin(p.hex), 1], metallic: p.metallic, roughness: p.roughness };
     if (p.emissive) m.emissive = lin(p.emissive);
+    if (p.emissiveStrength !== undefined) m.emissiveStrength = p.emissiveStrength;
+    if (p.glow !== undefined) m.extras = { glow: { color: p.emissive, intensity: p.glow, note: 'в файле интенсивность 0; сцена зажигает во время действия (R36)' } };
     return m;
   });
 }
@@ -61,13 +71,29 @@ export class Model {
     this.anchors = [];
     this.used = new Set();
   }
-  /** layer: base | components | connectors | extras; explode — мм, order — порядок разлёта (1…). */
-  part(name, layer, explode = [0, 0, 0], order = 1, extra = {}) {
+  /**
+   * layer: base | components | connectors | extras; explode — мм (null — деталь не разлетается), order — порядок разлёта (1…).
+   * opt (необязательно): pivot [x,y,z] мм — начало узла (иначе центр габаритов детали); parent — имя детали-родителя
+   * (узел станет её ребёнком и поедет вместе с ней); bounds: false — не учитывать при нормировке габарита
+   * (палец, который появляется только в действии); action — «действие устройства» (R36), координаты в мм:
+   * {type:'approach', target:[x,y,z]} — куда приходит начало узла; {type:'rotate', axis, angle} — градусы;
+   * {type:'press', axis, depth} — ход в мм.
+   */
+  part(name, layer, explode = [0, 0, 0], order = 1, extra = {}, opt = {}) {
     if (this.parts.some((p) => p.name === name)) throw new Error(`повтор детали ${name}`);
-    const p = { name, layer, explode, order, extra, items: [] };
+    const p = { name, layer, explode, order, extra, opt, items: [] };
     p.add = (mat, geom, matrix, crease = 35) => {
       this.used.add(mat);
       p.items.push({ mat, geom: prep(geom, matrix, crease) });
+      return p;
+    };
+    /** Сетка «как есть»: сохраняет нормали и UV (экран OLED под CanvasTexture). */
+    p.addRaw = (mat, geom, matrix) => {
+      this.used.add(mat);
+      let g = geom.index ? geom.toNonIndexed() : geom.clone();
+      if (matrix) g.applyMatrix4(matrix);
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      p.items.push({ mat, geom: g, raw: true });
       return p;
     };
     this.parts.push(p);

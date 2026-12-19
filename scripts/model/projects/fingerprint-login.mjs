@@ -1,6 +1,6 @@
 // Временная модель: круглый ёмкостный сенсор отпечатка + маленькая плата МК, соединённые гибким шлейфом.
 import * as THREE from 'three';
-import { Model, board, putBoard, put, putPassives, silkRect, qfn, usb, tact, crystal, shieldModule, ribbon, merge, place, at, box, rbox, lathe, v3 } from '../pcb-kit.mjs';
+import { Model, board, putBoard, put, putPassives, silkRect, qfn, usb, tact, crystal, shieldModule, ribbon, merge, place, at, box, rbox, lathe, v3, deg } from '../pcb-kit.mjs';
 
 export function fingerprintLogin() {
   const m = new Model('fingerprint-login', { ru: 'Вход по отпечатку пальца', en: 'Fingerprint login' });
@@ -34,8 +34,13 @@ export function fingerprintLogin() {
     [10.9, 4.8], [12.7, 4.8], [12.75, 6.3], [12.55, 6.85], [12.1, 7.05], [11.45, 7.05], [11.0, 6.75], [10.9, 6.3], [10.9, 4.8],
   ], 72).translate(SX, 0, SZ), null, 50);
 
+  // световод-подсветка между стеклом и стальным кольцом (материал sensor_glow, сцена зажигает при касании)
+  ring.add('sensor_glow', lathe([
+    [10.25, 5.0], [10.95, 5.0], [10.95, 6.62], [10.85, 6.78], [10.5, 6.82], [10.25, 6.72], [10.25, 5.0],
+  ], 72).translate(SX, 0, SZ), null, 50);
+
   const glass = m.part('sensor_glass', 'components', [0, 22, 0], 1);
-  glass.add('glass_dark', lathe([[0, 5.3], [10.9, 5.3], [10.9, 6.35], [10.6, 6.6], [0, 6.7]], 72).translate(SX, 0, SZ), null, 50);
+  glass.add('glass_dark', lathe([[0, 5.3], [10.2, 5.3], [10.2, 6.35], [9.95, 6.6], [0, 6.7]], 72).translate(SX, 0, SZ), null, 50);
 
   // ================= плата МК
   const BX = 15;
@@ -66,10 +71,18 @@ export function fingerprintLogin() {
   can.add('steel', sm.can, null, 30);
 
   const parts = m.part('board_parts', 'components', [0, 6, 0], 3);
-  putPassives(parts, [[BX - 6, BZ + 6, 0, 'c', 1.6, 0.8], [BX - 6, BZ + 8, 0, 'c', 1.6, 0.8], [BX + 6.5, BZ + 6, Math.PI / 2, 'r'], [BX + 8.2, BZ + 6, Math.PI / 2, 'r'], [BX + 2, BZ + 4.8, 0, 'led', 1.6, 0.8]]);
+  putPassives(parts, [[BX - 6, BZ + 6, 0, 'c', 1.6, 0.8], [BX - 6, BZ + 8, 0, 'c', 1.6, 0.8], [BX + 6.5, BZ + 6, Math.PI / 2, 'r'], [BX + 8.2, BZ + 6, Math.PI / 2, 'r']]);
   const reg = qfn(3, 3, 0.9, BX, BZ + 8.5, 3);
   parts.add('ic', reg.body);
   parts.add('tin', reg.pads);
+  // индикатор замка: светодиод 3 мм (материал lock_led, сцена зажигает зелёным после касания пальца)
+  const lock = m.part('lock_indicator', 'components', [0, 8, 0], 3);
+  const LX = BX + 1.5;
+  const LZ = BZ + 5.4;
+  lock.add('lock_led', lathe([
+    [0, 1.0], [1.5, 1.0], [1.5, 3.6], [1.42, 4.0], [1.2, 4.4], [0.85, 4.7], [0.45, 4.86], [0, 4.9],
+  ], 36).translate(LX, 0, LZ), null, 40);
+  lock.add('lock_led', lathe([[0, 0], [1.78, 0], [1.8, 0.1], [1.8, 0.95], [1.7, 1.05], [0, 1.05]], 36).translate(LX, 0, LZ), null, 40);
   const btn = m.part('board_buttons', 'components', [0, 9, 0], 2);
   for (const sx of [-1, 1]) put(btn, tact(BX + sx * 6.4, BZ + 13.2, { s: 4.4, capR: 1.1, capH: 0.9 }), { body: 'plastic_black', frame: 'steel', cap: 'plastic_dark' });
   const u = m.part('usb', 'connectors', [0, 2, 9], 2);
@@ -89,6 +102,52 @@ export function fingerprintLogin() {
   cable.add('flex', rb.geom, null, 60);
   // золотые контакты на концах шлейфа
   cable.add('gold', merge([place(box(1.6, 0.05, 5.2), at(fx - 2.4 + 0.2, 1.1, fz))]));
+
+  // ================= стилизованный палец (R36): обтекаемая «капсула», не анатомия. Начало узла — точка касания
+  // подушечкой; в покое — выше и левее сенсора (сцена скрывает его вне действия), в действии — на стекле.
+  {
+    const L = 118;
+    const prof = [];
+    const Rf = (t) => 7.4 + 1.3 * Math.min(1, t / 40) - 0.28 * Math.exp(-(((t - 27) / 2.2) ** 2)) - 0.22 * Math.exp(-(((t - 52) / 2.6) ** 2));
+    const tipR = 7.4;
+    for (let i = 0; i <= 10; i++) {
+      const a = (i / 10) * (Math.PI / 2);
+      prof.push([tipR * Math.sin(a), tipR - tipR * Math.cos(a)]);
+    }
+    for (let t = tipR + 2; t <= L - 10; t += 2) prof.push([Rf(t), t]);
+    for (let i = 1; i <= 8; i++) {
+      const a = (i / 8) * (Math.PI / 2);
+      const r = Rf(L - 10);
+      prof.push([r * Math.cos(a), L - 10 + 10 * Math.sin(a)]);
+    }
+    const fg = lathe(prof, 40);
+    fg.scale(0.84, 1, 1); // приплюснут по толщине
+    const tilt = deg(13);
+    // ось пальца (+Y лейта) → от кончика к основанию: влево (−X) и вверх
+    const M = new THREE.Matrix4().makeRotationZ(Math.PI / 2 - tilt);
+    const sContact = 10; // подушечка — в 10 мм от кончика
+    const contactLocal = v3(-Rf(sContact) * 0.84, sContact, 0).applyMatrix4(M);
+    const contact = v3(SX, 6.72, SZ); // центр стекла
+    const rest = v3(-16, 30, 6); // смещение покоя от точки касания
+    const pos = contact.clone().add(rest).sub(contactLocal);
+    M.premultiply(at(pos.x, pos.y, pos.z));
+    const finger = m.part('finger', 'extras', null, 0, {}, {
+      pivot: contact.clone().add(rest).toArray(),
+      bounds: false,
+      action: { type: 'approach', target: contact.toArray(), hidden: true, note: 'подушечка пальца касается стекла сенсора; вне действия узел скрыт' },
+    });
+    finger.add('finger', fg, M, 60);
+  }
+  m.demo = {
+    note: 'R36: сценарий действия, секунды от начала фазы turn',
+    steps: [
+      { at: 0, dur: 0.7, node: 'finger', do: 'approach', ease: 'power2.out' },
+      { at: 0.7, dur: 0.35, material: 'sensor_glow', intensity: 3 },
+      { at: 1.25, dur: 0.15, material: 'lock_led', intensity: 4 },
+      { at: 2.4, dur: 0.6, node: 'finger', do: 'retreat' },
+      { at: 2.6, dur: 0.5, material: 'sensor_glow', intensity: 0 },
+    ],
+  };
 
   m.anchor('fingerprint', [SX, 6.7, SZ], 'Сенсор отпечатка', 'Fingerprint sensor', 'sensor_glass');
   m.anchor('mcu', [BX, 3.2, MZ], 'Микроконтроллер', 'Microcontroller', 'mcu_shield');

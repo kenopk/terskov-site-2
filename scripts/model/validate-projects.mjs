@@ -12,6 +12,12 @@ const ROOT = resolve(here, '../../assets/models/projects');
 const require = createRequire(import.meta.url);
 const validator = require(process.env.GLTF_VALIDATOR ?? 'gltf-validator');
 
+const ACTIONS = {
+  'fingerprint-login': { nodes: { finger: 'approach', lock_indicator: null }, materials: ['sensor_glow', 'lock_led'] },
+  'card-access': { nodes: { card: 'approach', servo_arm: 'rotate', led: null }, materials: ['led_glow'] },
+  'esp32-drivers': { nodes: { oled_screen: null, button_cap: 'press' }, materials: ['oled_screen_mat'], uv: 'oled_screen' },
+};
+
 let bad = 0;
 const slugs = process.argv.slice(2).length ? process.argv.slice(2) : readdirSync(ROOT).filter((d) => existsSync(resolve(ROOT, d, 'model.glb')));
 for (const slug of slugs) {
@@ -31,6 +37,26 @@ for (const slug of slugs) {
   const anchors = json.nodes.filter((n) => n.name?.startsWith('anchor_'));
   if (anchors.length < 3 || anchors.length > 5) probs.push(`якорей ${anchors.length} (нужно 3–5)`);
   for (const a of anchors) if (!a.extras?.label?.ru || !a.extras?.label?.en || a.mesh !== undefined) probs.push(`${a.name}: нет label {ru,en} или есть сетка`);
+  // R36: узлы и материалы «действия устройства» (сцена ищет их по именам)
+  const need = ACTIONS[slug];
+  if (need) {
+    for (const [name, type] of Object.entries(need.nodes)) {
+      const n = json.nodes.find((x) => x.name === name);
+      if (!n) probs.push(`нет узла ${name}`);
+      else if (type && n.extras?.action?.type !== type) probs.push(`${name}: extras.action.type ≠ ${type}`);
+    }
+    for (const mat of need.materials) {
+      const m = json.materials.find((x) => x.name === mat);
+      if (!m) probs.push(`нет материала ${mat}`);
+      else if (!m.emissiveFactor || m.extensions?.KHR_materials_emissive_strength?.emissiveStrength !== 0) probs.push(`${mat}: нужен emissiveFactor и emissiveStrength 0`);
+    }
+    if (need.uv) {
+      const n = json.nodes.find((x) => x.name === need.uv);
+      const geo = n && json.nodes[(n.children ?? [])[0]];
+      const prim = geo?.mesh !== undefined ? json.meshes[geo.mesh].primitives[0] : null;
+      if (prim?.attributes?.TEXCOORD_0 === undefined) probs.push(`${need.uv}: нет TEXCOORD_0`);
+    }
+  }
   const kb = statSync(file).size / 1024;
   if (kb > 600) probs.push(`вес ${kb.toFixed(0)} КБ > 600`);
   if (numErrors || probs.length) bad++;

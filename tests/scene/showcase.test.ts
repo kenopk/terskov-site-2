@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import { curves } from '../../motion-tokens.json';
 import { makeEases } from '../../src/scene/core/easing.ts';
-import { QualityGovernor } from '../../src/scene/core/quality.ts';
 import {
   activeIndex,
   escortWeight,
@@ -78,28 +77,32 @@ describe('состояние кадра по прокрутке', () => {
     }
     expect(maxStep).toBeLessThan(3); // ≤ 3° за 9 px прокрутки
     const total = at(track.top + track.height - 2).yawDeg - at(track.top - VH + 2).yawDeg;
-    expect(total).toBeGreaterThan(150);
-    // скорость поворота на подписях (q 0,45…0,6) меньше средней по пину
+    expect(total).toBeGreaterThan(130);
+    // скорость поворота на подписях (q 0,3…0,5) меньше средней по пину
     const rate = (q0: number, q1: number) => (at(pinY(q1)).yawDeg - at(pinY(q0)).yawDeg) / (q1 - q0);
-    expect(rate(0.45, 0.6)).toBeLessThan(rate(0, 1));
+    expect(rate(0.3, 0.5)).toBeLessThan(rate(0, 1));
   });
 
-  it('разлёт: собран → раскрыт → держит → собран обратно; подписи — на раскрытом', () => {
-    const seq = [0, 0.05, 0.24, 0.45, 0.55, 0.8, 0.95, 1].map((q) => at(pinY(q)));
+  it('разлёт: собран → раскрыт → держит → собран обратно → действие; подписи — на раскрытом', () => {
+    const seq = [0, 0.12, 0.32, 0.4, 0.56, 0.7, 1].map((q) => at(pinY(q)));
     expect(seq[0]!.explode).toBe(0);
-    expect(seq[2]!.explode).toBeGreaterThan(0.2);
-    expect(seq[2]!.phase).toBe('explode');
+    expect(seq[1]!.explode).toBeGreaterThan(0.2);
+    expect(seq[1]!.phase).toBe('explode');
+    expect(seq[2]!.explode).toBe(1);
     expect(seq[3]!.explode).toBe(1);
-    expect(seq[4]!.explode).toBe(1);
-    expect(seq[4]!.labels).toBeGreaterThan(0.9);
-    expect(seq[4]!.phase).toBe('labels');
-    expect(seq[5]!.phase).toBe('collapse');
-    expect(seq[5]!.labels).toBe(0);
-    expect(seq[6]!.explode).toBe(0);
-    expect(seq[7]!.explode).toBe(0);
-    // кольцо видно на раскрытом виде
-    expect(seq[4]!.ring).toBeGreaterThan(0.5);
-    expect(seq[0]!.ring).toBe(0);
+    expect(seq[3]!.labels).toBeGreaterThan(0.9);
+    expect(seq[3]!.phase).toBe('labels');
+    expect(seq[4]!.phase).toBe('collapse');
+    expect(seq[4]!.labels).toBe(0);
+    expect(seq[5]!.explode).toBe(0);
+    expect(seq[5]!.phase).toBe('action');
+    expect(seq[5]!.actionTrigger).toBe(true);
+    expect(seq[2]!.actionTrigger).toBe(false);
+    // орбита HUD видна на раскрытом виде; скан — на раскрытии (разлёт наружу)
+    expect(seq[3]!.orbit).toBeGreaterThan(0.5);
+    expect(seq[0]!.orbit).toBe(0);
+    expect(seq[1]!.explodeOut).toBeGreaterThan(0);
+    expect(seq[1]!.explodeOut).toBeLessThan(1);
   });
 
   it('выход: модель поднимается, уходит вглубь и гаснет', () => {
@@ -114,7 +117,7 @@ describe('состояние кадра по прокрутке', () => {
 
   it('запасной кадр (без 3D): «разнесённый» в середине пина, иначе общий', () => {
     expect(staticView(trackProgress(pinY(0.1), VH, track), win)).toBe('hero');
-    expect(staticView(trackProgress(pinY(0.5), VH, track), win)).toBe('exploded');
+    expect(staticView(trackProgress(pinY(0.35), VH, track), win)).toBe('exploded');
     expect(staticView(trackProgress(pinY(0.95), VH, track), win)).toBe('hero');
   });
 });
@@ -182,39 +185,5 @@ describe('ленивая загрузка и сопровождение', () => 
     expect(u).toBeLessThan(0.5);
     expect(scrub(0.1, 0.9, 1 / 60)).toBe(0.9);
     expect(scrub(NaN, 0.3, 1 / 60)).toBe(0.3);
-  });
-});
-
-describe('адаптивное качество', () => {
-  const opts = { dprStart: 1.75, minDpr: 1, step: 0.25, frameMsThreshold: 20, framesWindow: 30 };
-  const slow = (g: QualityGovernor, n: number) => {
-    let last = null;
-    for (let i = 0; i < n; i++) last = g.frame(33) ?? last;
-    return last;
-  };
-  it('быстрые кадры — ничего не меняется', () => {
-    const g = new QualityGovernor(opts);
-    for (let i = 0; i < 500; i++) expect(g.frame(16)).toBeNull();
-  });
-  it('лестница: dpr до 1 → небо 0,35 → 0,25 → через кадр; сцена не выключается', () => {
-    const g = new QualityGovernor(opts);
-    const seen: string[] = [];
-    for (let k = 0; k < 12; k++) {
-      const q = slow(g, 90);
-      if (q) seen.push(`${q.dpr}/${q.skyScale}/${q.skyEvery}`);
-    }
-    expect(seen[0]).toBe('1.5/0.4/1');
-    expect(g.state.dpr).toBe(1);
-    expect(g.state.skyScale).toBe(0.25);
-    expect(g.state.skyEvery).toBe(2);
-    expect(g.exhausted).toBe(true);
-  });
-  it('редкие долгие кадры (GC, вкладка проснулась > 200 мс) не считаются', () => {
-    const g = new QualityGovernor(opts);
-    for (let i = 0; i < 200; i++) expect(g.frame(i % 2 ? 16 : 500)).toBeNull();
-  });
-  it('стартовое качество low: dpr 1 и небо 0,35', () => {
-    const g = new QualityGovernor({ ...opts, low: true });
-    expect(g.state).toMatchObject({ dpr: 1, skyScale: 0.35, skyEvery: 1 });
   });
 });

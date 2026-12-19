@@ -3,6 +3,10 @@
     "ru": "Драйверы и примеры для ESP32",
     "en": "ESP32 drivers and examples"
   },
+  "shortTitle": {
+    "ru": "Драйверы ESP32",
+    "en": "ESP32 drivers"
+  },
   "summary": {
     "ru": "Четыре репозитория на ESP-IDF: кнопка, датчик, дисплей и SD-карта.",
     "en": "Four ESP-IDF repositories: a button, a sensor, a display and an SD card."

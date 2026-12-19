@@ -2,7 +2,7 @@
  * Полный режим сцены: один тик (ctx.ticker = gsap.ticker) двигает всё — небо, дрон, камеру, выноски.
  * Чистая логика — в core/ (тесты), здесь только связка со страницей и three.js.
  */
-import { Color, Vector3 } from 'three';
+import { Box3, Color, Euler, Quaternion, Vector3 } from 'three';
 import { color as designColor } from '../../design-tokens.json';
 import { curves, drone as droneTokens, performance as perfTokens } from '../../motion-tokens.json';
 import type { DroneState, SceneApi, SceneContext } from '../client/scene-contract.ts';
@@ -12,6 +12,11 @@ import { Choreographer, chooseJointShift, closeHoldPosition, computeCloseScale, 
 import { makeEases } from './core/easing.ts';
 import { autoCloseUpEligible, type Quality } from './core/mode.ts';
 import { QualityGovernor } from './core/quality.ts';
+import { avoidOffset } from './core/avoid.ts';
+import { boxCorners, closeupSpec, fitDistance, HEADER_PX } from './core/framing.ts';
+import { boundsOf, fromDom, intersects, type Rect as SRect } from './core/rect.ts';
+import { stationTransition, worldPose } from './core/world.ts';
+import { HudOverlay } from './overlay/hud.ts';
 import { NARROW_PX, scrollPose, sectionProgress, stationsFromConfig, type Station } from './core/stations.ts';
 import { clamp, DEG, type V3 } from './core/vec.ts';
 import { DebugOverlay } from './debug.ts';
@@ -102,7 +107,24 @@ class Controller {
   private rig: ShowcaseRig | null = null;
   private director: ShowcaseDirector | null = null;
   private labels: PartLabels | null = null;
-  private show: DirectorFrame = { mood: 0, escort: 0, side: 1, focus: null };
+  private show: DirectorFrame = { mood: 0, escort: 0, side: 1, transition: 0, haze: 0, focus: null, modelRects: [], topReserve: 0 };
+  private hud: HudOverlay | null = null;
+  /** габарит модели дрона в осях корня (для кадрирования крупного плана, R32) */
+  private droneBox: [V3, V3] | null = null;
+  private hudDroneW = 0;
+  private lastDroneRect = '';
+  /** мир (R33): сглаженные высота, разворот и крен неба */
+  private skyAlt = 1;
+  private skyYaw = 0;
+  private skyYawPrev = 0;
+  private skyRoll = 0;
+  private skyPitch = 0;
+  /** обход плашек (п. 7): сглаженный сдвиг позы, px */
+  private avoid = { dx: 0, dy: 0 };
+  private avoidTarget: { dx: number; dy: number } | null = null;
+  private plateEls: HTMLElement[] = [];
+  private escortSide = 1;
+  private transitionW = 0;
   private mood = 0;
   private paused = false;
   private tickErrors = 0;
@@ -141,9 +163,11 @@ class Controller {
     // качество: стартовое по режиму, дальше — по fps
     const A = perfTokens.adaptiveDpr;
     const low = this.deps.quality === 'low';
-    this.governor = new QualityGovernor({ dprStart: this.stage.dpr, minDpr: A.minDpr, step: A.step, frameMsThreshold: A.frameMsThreshold, framesWindow: A.framesWindow, low });
-    if (low && this.stage.setQuality) this.stage.setQuality(this.governor.state);
-    this.status.patch({ quality: low ? 'low' : 'high', qualityLevel: this.governor.state.level });
+    // R38: на десктопе (точный указатель, широкое окно) небо не ниже 0,5; окно замера — кадры переднего плана
+    const desktop = ctx.motion.finePointer && innerWidth >= 1024;
+    this.governor = new QualityGovernor({ dprStart: this.stage.dpr, minDpr: A.minDpr, step: A.step, frameMsThreshold: A.frameMsThreshold, framesWindow: Math.max(45, A.framesWindow), low, desktop });
+    if ((low || this.governor.state.skyScale !== this.stage.skyScale) && this.stage.setQuality) this.stage.setQuality(this.governor.state);
+    this.status.patch({ quality: low ? 'low' : 'high', qualityLevel: this.governor.state.level, q: this.qualitySummary() });
     this.setupShowcase();
     ctx.report.event('webgl');
     this.stage.resize(innerWidth, innerHeight);
@@ -154,6 +178,7 @@ class Controller {
     this.status.set('running', 'ok', low ? 'качество low' : '');
     if (new URLSearchParams(location.search).has('debug')) this.debug = new DebugOverlay();
     this.overlay = ctx.callouts.items.length ? new CalloutOverlay(ctx.layer, ctx.callouts.items, V2.callouts.order) : null;
+    this.collectPlates();
 
     this.offs.push(
       ctx.on('abort', () => this.release()),
@@ -161,6 +186,7 @@ class Controller {
       ctx.on('langchange', () => {
         this.overlay?.invalidate();
         this.labels?.relabel();
+        this.director?.relabel();
       }),
       ctx.on('motionpause', ({ paused }) => {
         this.paused = paused;
@@ -202,6 +228,8 @@ class Controller {
         ctx.report.progress(1);
         ctx.report.event('model');
         this.stage.drone.ensureTrails(this.stage.scene, new Color(designColor.plate));
+        this.droneBox = this.measureDroneBox();
+        this.measure();
         this.stage.precompile();
         ctx.report.event('light');
         this.status.patch({ drone: 'ready' });
@@ -233,10 +261,13 @@ class Controller {
     const rig = new ShowcaseRig(st.renderer ?? null, designColor.signal, (slug, s, ex) => director?.onState(slug, s, ex?.error));
     rig.resize(innerWidth, innerHeight);
     this.labels = new PartLabels(this.ctx.layer, () => this.ctx.getLang());
+    this.hud ??= new HudOverlay(this.ctx.layer);
     director = new ShowcaseDirector({
       items,
       rig,
       labels: this.labels,
+      hud: this.hud,
+      temporaryText: () => this.ctx.t('ui.droneTemporary'),
       eases: this.eases,
       report: (slug, s) => this.ctx.report.exhibit?.(slug, s),
       status: (slug, s) => this.status.showcase(slug, s),
@@ -294,7 +325,9 @@ class Controller {
     const s = computeCloseScale({ viewW: W, droneHeroWpx: this.heroSpanPx * 1.05, droneHeroHpx: hpx, freeHeightPx: H * 0.95 - nameBottom });
     const half = (hpx * s) / 2;
     const cyPx = clamp(Math.max(H * 0.58, nameBottom + half), 0, H * 0.95 - half);
-    const closeHold = closeHoldPosition(s, 1 - (cyPx / H) * 2, VFOV, CAM0, this.heroDepth);
+    // R32: по габариту модели — 60–70 % высоты окна, целиком в кадре, над полосой кнопки (core/framing.ts);
+    // до загрузки модели — прежний расчёт по месту покоя
+    const closeHold = (hero && this.closeHoldByBox(W, H, hero.position)) || closeHoldPosition(s, 1 - (cyPx / H) * 2, VFOV, CAM0, this.heroDepth);
     // путь подлёта motion задевал угол блока имени+роли на нашей раскладке — сдвигаем стык кривых,
     // пока путь не пройдёт мимо (проверка по проекции; tests/scene/controller.test.ts на 5 размерах окна)
     const shot = V2.sectionCameraShots.hero;
@@ -306,10 +339,58 @@ class Controller {
     this.choreo.setGeometry({ closeHold, jointShift });
   }
 
+  /** Габарит модели дрона в осях корня (корень временно в нуле — хореография его уже могла повернуть). */
+  private measureDroneBox(): [V3, V3] | null {
+    const root = this.stage.drone.root;
+    if (!this.stage.drone.hasModel) return null;
+    const p = root.position.clone();
+    const q = root.quaternion.clone();
+    root.position.set(0, 0, 0);
+    root.quaternion.identity();
+    root.updateMatrixWorld(true);
+    const b = new Box3().setFromObject(this.stage.drone.holder);
+    root.position.copy(p);
+    root.quaternion.copy(q);
+    root.updateMatrixWorld(true);
+    if (b.isEmpty()) return null;
+    return [b.min.toArray() as V3, b.max.toArray() as V3];
+  }
+
+  /**
+   * Точка крупного плана по габариту дрона (R32): в осях настоящей камеры hero (она повёрнута вокруг станции
+   * на ракурс sectionCameraShots.hero — прежний расчёт этого не учитывал, отсюда обрезанный низ), поза — closeHold.
+   */
+  private closeHoldByBox(W: number, H: number, heroPivot: V3): V3 | null {
+    if (!this.droneBox) return null;
+    const shot = V2.sectionCameraShots.hero;
+    const camQ = new Quaternion().setFromEuler(new Euler(-shot.elevationDeg * DEG, shot.orbitYawDeg * DEG, 0, 'YXZ'));
+    const off = new Vector3(CAM0[0] - heroPivot[0], CAM0[1] - heroPivot[1], CAM0[2] - heroPivot[2]).applyQuaternion(camQ);
+    const camPos = new Vector3(heroPivot[0], heroPivot[1], heroPivot[2]).add(off);
+    const CH = V2.closeHold;
+    const droneQ = new Quaternion().setFromEuler(new Euler(-CH.pitchDeg * DEG, CH.yawDeg * DEG, CH.rollDeg * DEG, 'YXZ'));
+    const rel = camQ.clone().invert().multiply(droneQ);
+    const pts = boxCorners(this.droneBox[0], this.droneBox[1]).map((c) => new Vector3(c[0], c[1], c[2]).applyQuaternion(rel).toArray() as V3);
+    // запас на покачивание висения и доворот подвеса: область на 3 % меньше
+    const spec = closeupSpec(W, H, VFOV);
+    const shrink = Math.min(W, H) * 0.03;
+    spec.box = { left: spec.box.left + shrink, right: spec.box.right - shrink, top: spec.box.top + shrink, bottom: spec.box.bottom - shrink };
+    const fit = fitDistance(pts, spec);
+    const piv = new Vector3(...fit.pivot).applyQuaternion(camQ).add(camPos);
+    return piv.toArray() as V3;
+  }
+
+  /** Плашки текста (контракт v4 layout.plates, иначе [data-plate]). */
+  private collectPlates(): void {
+    const own = this.ctx.layout.plates;
+    if (own && own.length) this.plateEls = [...own];
+    else if (typeof document !== 'undefined') this.plateEls = [...document.querySelectorAll<HTMLElement>('[data-plate]')];
+  }
+
   private onResize(): void {
     if (!this.stage) return;
     this.stage.resize(innerWidth, innerHeight);
     this.rig?.resize(innerWidth, innerHeight);
+    this.collectPlates();
     this.measure();
     this.overlay?.invalidate();
   }
@@ -430,14 +511,23 @@ class Controller {
 
     const pose = this.currentTarget();
     this.applySky(pose.index, pose.p, time);
+    // замеры плашек — до любых записей в DOM в этом кадре (без принудительной перекладки)
+    this.readPlates(W, H);
 
     // ---- витрина: модели проектов, подписи; дрон уходит «сопровождать»
     if (this.director) {
       this.show = this.director.frame(this.ctx.getScroll().y, W, H, dt, time, this.paused);
-      this.applyEscort(pose, this.show, W / H);
+      this.applyEscort(pose, this.show, W, H, dt);
     }
     this.mood = damp(this.mood, this.show.mood, 6, dt);
     stage.sky.setMood?.(SHOWCASE.sky.blur * this.mood, SHOWCASE.sky.dim * this.mood);
+    // ---- мир (R33): высота над облаками, разворот и наклон взгляда, крен на развороте, дымка между проектами
+    this.updateWorld(pose.index, pose.p, dt, time, H);
+    // ---- дрон не уходит под плашки (п. 7): только в спокойном полёте по прокрутке
+    if (!this.choreo.busy) this.applyAvoid(pose, W, H, dt);
+    // переход между станциями или проектами — вираж и следы
+    const bell = Math.max(stationTransition(pose.p, droneTokens.scroll.dwell), this.show.transition * this.show.escort);
+    this.transitionW = damp(this.transitionW, bell, 5, dt);
 
     // прерывание по самой прокрутке (страховка к событию abort)
     if (this.choreo.busy && Math.abs(this.ctx.getScroll().y - this.scrollAtStart) > 8) this.release();
@@ -474,7 +564,7 @@ class Controller {
       const att = this.attitude.update(dt, vel, this.acc, {
         baseYawDeg: f.baseYawDeg + this.yawExtra + this.pointerS.x * 7 * this.lookW,
         basePitchDeg: f.basePitchDeg - this.pointerS.y * 4 * this.lookW,
-        baseRollDeg: f.baseRollDeg,
+        baseRollDeg: f.baseRollDeg + (f.phase === 'scroll' ? this.bankExtra(vel, f.baseYawDeg) : 0),
         wPOverride: f.wPOverride,
         yawMode: f.yawMode,
       });
@@ -502,13 +592,15 @@ class Controller {
 
       // концевые следы — только самолётный режим на скорости
       const T = V2.speedTrails;
-      const on = att.wP > 0.6 && speed > 4 ? 1 : 0;
+      // и на каждом переходе секций/проектов, если дрон заметно движется (вираж со следом)
+      const on = (att.wP > 0.6 && speed > 4) || (f.phase === 'scroll' && this.transitionW > 0.3 && speed > 1.2) ? 1 : 0;
       this.trailOpacity = damp(this.trailOpacity, on * T.maxOpacity, on ? 1 / T.fadeIn : 1 / T.fadeOut, dt);
       drone.updateTrails(time, this.trailOpacity, T.lifetime);
 
       // поток облаков: вперёд к зрителю + против бокового движения дрона
       const fv0 = -vel[0] * 0.55;
-      const fv1 = 0.3 + Math.min(speed, 24) * 0.1;
+      // у кромки облаков поток быстрее (облака ближе)
+      const fv1 = (0.3 + Math.min(speed, 24) * 0.1) * (1 + (1 - this.skyAlt) * 1.4);
       this.flowVel[0] = damp(this.flowVel[0], clamp(fv0, -6, 6), 3, dt);
       this.flowVel[1] = damp(this.flowVel[1], fv1, 3, dt);
       this.debugState = { phase: f.phase, wP: att.wP, speed };
@@ -522,8 +614,10 @@ class Controller {
 
     // ---- камера: лёгкая орбита по секциям + параллакс от курсора
     this.updateCamera(pose.position, pose.camera.orbitYawDeg + this.pointerS.x * 1.2, pose.camera.elevationDeg + this.pointerS.y * 0.8);
-    stage.updateSkyBasis(W < H ? -1.5 : 0);
+    stage.updateSkyBasis((W < H ? -1.5 : 0) + this.skyPitch, this.skyYaw, this.skyRoll);
     stage.render();
+    // ---- HUD дрона на крупном плане и его габарит странице (кнопка «Вернуть» вне модели)
+    this.updateDroneHud(f, dt);
 
     // ---- выноски
     if (this.overlay) this.updateCallouts(f, W, H);
@@ -537,7 +631,7 @@ class Controller {
       this.ctx.report.firstFrame();
     }
 
-    this.adaptQuality(deltaMs);
+    this.adaptQuality(deltaMs, document.hidden);
     this.debug?.update({
       fps: deltaMs > 0 ? 1000 / deltaMs : 0,
       cpuMs: performance.now() - t0,
@@ -547,7 +641,7 @@ class Controller {
       speed: this.debugState.speed,
       dpr: stage.dpr,
       sky: `${stage.sky.size.w}×${stage.sky.size.h}${stage.skyEvery > 1 ? ` /${stage.skyEvery}` : ''}`,
-      extra: this.director ? this.showcaseDebug() : '',
+      extra: `мир: высота ${this.skyAlt.toFixed(2)} разворот ${this.skyYaw.toFixed(0)}° дымка ${(this.show.haze * this.show.escort).toFixed(2)} вираж ${this.transitionW.toFixed(2)} · качество ур. ${this.governor?.state.level ?? 0}${this.director ? `\n${this.showcaseDebug()}` : ''}`,
     });
   }
 
@@ -567,19 +661,141 @@ class Controller {
   }
 
   /**
-   * Сопровождение витрины: дрон маленьким уходит в верхний угол напротив модели и разворачивается к ней.
+   * Сопровождение витрины (R33, п. 7): дрон маленьким летит в верхней полосе над моделью (не над плашкой),
+   * на стыке проектов перелетает на сторону следующей модели — по прокрутке, непрерывно (вираж, следы).
    * Смешивание с позой прокрутки по весу escort (кривая traverse) — без рывков на входе и выходе.
+   * Экранная точка → мир через «нулевую» камеру CAM0: орбита камеры вокруг дрона его экранную точку не меняет.
    */
-  private applyEscort(pose: { position: V3; yawDeg: number; pitchDeg: number; rollDeg: number }, sh: DirectorFrame, aspect: number): void {
+  private applyEscort(pose: { position: V3; yawDeg: number; pitchDeg: number; rollDeg: number }, sh: DirectorFrame, W: number, H: number, dt: number): void {
     const w = sh.escort;
+    this.escortSide = w > 0 ? sh.side : this.escortSide;
     if (w <= 0) return;
-    const sx = -sh.side;
-    const d = 8.5;
-    const target: V3 = [sx * 0.74 * TAN_H * aspect * d, 0.58 * TAN_H * d, CAM0[2] - d];
+    const d = 9;
+    const aspect = W / H;
+    const sx = clamp(this.escortSide, -1, 1);
+    const xPx = W / 2 + sx * W * 0.26;
+    const strip = Math.max(HEADER_PX + 40, sh.topReserve || H * 0.15);
+    const yPx = HEADER_PX + (strip - HEADER_PX) / 2 + 6;
+    const nx = (xPx / W) * 2 - 1;
+    const ny = 1 - (yPx / H) * 2;
+    const target: V3 = [CAM0[0] + nx * TAN_H * aspect * d, CAM0[1] + ny * TAN_H * d, CAM0[2] - d];
     for (let k = 0; k < 3; k++) pose.position[k] = pose.position[k]! + (target[k]! - pose.position[k]!) * w;
-    pose.yawDeg += (-sx * 48 - pose.yawDeg) * w;
-    pose.pitchDeg += (6 - pose.pitchDeg) * w;
+    // нос — к центру кадра (к модели) со стороны полёта
+    pose.yawDeg += (-sx * 40 - pose.yawDeg) * w;
+    pose.pitchDeg += (5 - pose.pitchDeg) * w;
     pose.rollDeg += (0 - pose.rollDeg) * w;
+    void dt;
+  }
+
+  /** Дополнительный крен на переходе: в сторону бокового движения (знаки attitude: крен + = правое крыло вниз). */
+  private bankExtra(vel: V3, yawDeg: number): number {
+    const psi = yawDeg * DEG;
+    // правое крыло модели — −X модели → мир (−cos ψ, 0, sin ψ)
+    const toRight = -vel[0] * Math.cos(psi) + vel[2] * Math.sin(psi);
+    return clamp(toRight * 7, -24, 24) * this.transitionW;
+  }
+
+  /** Мир (R33): высота над облаками, разворот/наклон взгляда (по секциям, в витрине — к кромке облаков), крен на развороте, дымка. */
+  private updateWorld(index: number, p: number, dt: number, time: number, H: number): void {
+    const a = this.stations[Math.min(index, this.stations.length - 1)];
+    const b = this.stations[Math.min(index + 1, this.stations.length - 1)];
+    if (!a || !b) return;
+    const wp = worldPose(a.id, b.id, this.eases.daylight(clamp(p, 0, 1)), this.show.escort);
+    const first = !Number.isFinite(this.skyYawPrev) || this.now === 0;
+    this.skyAlt = damp(this.skyAlt, wp.alt, 2.2, dt);
+    this.skyPitch = damp(this.skyPitch, wp.pitchDeg, 2.2, dt);
+    this.skyYawPrev = this.skyYaw;
+    this.skyYaw = damp(this.skyYaw, wp.yawDeg, 2.2, dt);
+    const rate = dt > 0 && !first ? (this.skyYaw - this.skyYawPrev) / dt : 0;
+    // крен «камеры неба» на развороте: до 5°, в сторону поворота
+    this.skyRoll = damp(this.skyRoll, clamp(-rate * 0.45, -5, 5), 3, dt);
+    const sky = this.stage.sky as Stage['sky'] & { setAltitude?: (a: number) => void; setHaze?: SkyHaze };
+    sky.setAltitude?.(this.skyAlt);
+    const haze = this.show.haze * this.show.escort;
+    if (sky.setHaze) {
+      const L = this.lastSky;
+      const toS = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+      const col: [number, number, number] = L ? [toS(L.cloudLit[0]), toS(L.cloudLit[1]), toS(L.cloudLit[2])] : [0.96, 0.96, 0.98];
+      const shade: [number, number, number] = L ? [toS(L.cloudShade[0]), toS(L.cloudShade[1]), toS(L.cloudShade[2])] : [0.7, 0.75, 0.88];
+      // клочья бегут со временем и с прокруткой
+      const t = (this.paused ? 0 : time) + (this.ctx.getScroll().y / Math.max(1, H)) * 1.5;
+      sky.setHaze(haze, t, col, shade);
+    }
+  }
+
+  /** Обход плашек: сдвиг позы, если экранный габарит дрона их задевает (сглаженно, с удержанием прежнего сдвига). */
+  private applyAvoid(pose: { position: V3 }, W: number, H: number, dt: number): void {
+    const drone = this.stage.drone;
+    const rel: V3 = [pose.position[0] - CAM0[0], pose.position[1] - CAM0[1], pose.position[2] - CAM0[2]];
+    const depth = -rel[2];
+    let target = { dx: 0, dy: 0 };
+    if (depth > 0.3 && drone.hasModel) {
+      const ppu = H / (2 * TAN_H * depth);
+      const x = (rel[0] / (depth * TAN_H * (W / H)) * 0.5 + 0.5) * W;
+      const y = (0.5 - (rel[1] / (depth * TAN_H)) * 0.5) * H;
+      const hw = drone.span * 0.55 * ppu;
+      const hh = Math.max(drone.height, 0.12) * 0.9 * ppu;
+      const view: SRect = { left: 0, top: 0, right: W, bottom: H };
+      void view;
+      const obstacles: SRect[] = [{ left: 0, top: 0, right: W, bottom: HEADER_PX * 0.7 }, ...this.plateRects];
+      for (const r of this.show.modelRects) obstacles.push(r);
+      // маленький и далёкий дрон (сопровождение) — не дальше 40 % окна; большой — не прыгает через весь экран
+      const res = avoidOffset({ x, y, hw, hh, view: { w: W, h: H }, obstacles, prev: this.avoidTarget, maxR: Math.min(W, H) * 0.45 });
+      target = res ?? { dx: 0, dy: 0 };
+      this.avoidTarget = res;
+      this.avoid.dx = damp(this.avoid.dx, target.dx, 4, dt);
+      this.avoid.dy = damp(this.avoid.dy, target.dy, 4, dt);
+      pose.position[0] += this.avoid.dx / ppu;
+      pose.position[1] -= this.avoid.dy / ppu;
+      return;
+    }
+    this.avoid.dx = damp(this.avoid.dx, 0, 4, dt);
+    this.avoid.dy = damp(this.avoid.dy, 0, 4, dt);
+  }
+
+  private plateRects: SRect[] = [];
+
+  /** Видимые плашки текста (px окна) — один замер в начале кадра. */
+  private readPlates(W: number, H: number): void {
+    const view: SRect = { left: 0, top: 0, right: W, bottom: H };
+    this.plateRects = [];
+    if (this.choreo.busy) return;
+    for (const el of this.plateEls) {
+      const r = fromDom(el.getBoundingClientRect());
+      if (r.right - r.left > 20 && r.bottom - r.top > 20 && intersects(r, view)) this.plateRects.push(r);
+    }
+  }
+
+  /** Экранный габарит дрона сейчас (px): 8 вершин габарита модели в позе корня. */
+  private droneScreenRect(): SRect | null {
+    if (!this.droneBox || !this.stage.drone.hasModel) return null;
+    const m = this.stage.drone.root.matrixWorld;
+    const pts = boxCorners(this.droneBox[0], this.droneBox[1]).map((c) => this.stage.project(new Vector3(c[0], c[1], c[2]).applyMatrix4(m), { x: 0, y: 0 }));
+    return boundsOf(pts);
+  }
+
+  /** HUD-трекер дрона на крупном плане (R34) и его габарит странице (R32, контракт v4 report.modelRect). */
+  private updateDroneHud(f: ChoreoFrame | null, dt: number): void {
+    const close = f?.phase === 'close';
+    this.hudDroneW = damp(this.hudDroneW, close ? 1 : 0, close ? 5 : 9, dt);
+    const rect = this.hudDroneW > 0.01 || close ? this.droneScreenRect() : null;
+    if (this.hud) {
+      const label = this.ctx.data.drone.temporary ? `VTOL · ${this.ctx.t('ui.droneTemporary')}` : 'VTOL';
+      this.hud.update('drone', { rect: this.hudDroneW > 0.01 ? rect : null, opacity: this.hudDroneW, label }, dt);
+    } else if (close && typeof document !== 'undefined') this.hud = new HudOverlay(this.ctx.layer);
+    const report = this.ctx.report.modelRect;
+    if (!report) return;
+    const key = close && rect ? [rect.left, rect.top, rect.right, rect.bottom].map((x) => Math.round(x / 2)).join(',') : 'null';
+    if (key === this.lastDroneRect) return;
+    this.lastDroneRect = key;
+    report('drone', close && rect ? { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top } : null);
+  }
+
+  private qualitySummary(): { dpr: number; sky: number; skyEvery: number; fps: number } {
+    const g = this.governor;
+    if (!g) return { dpr: 0, sky: 0, skyEvery: 1, fps: NaN };
+    const s = g.state;
+    return { dpr: s.dpr, sky: s.skyScale, skyEvery: s.skyEvery, fps: Math.round(g.stats.fps) };
   }
 
   private debugState = { phase: 'idle' as string, wP: 0, speed: 0 };
@@ -636,9 +852,18 @@ class Controller {
     }
     if (!ov.isLaidOut) {
       const c = this.stage.project(this.stage.drone.root.position, { x: 0, y: 0 });
-      const sy = this.ctx.getScroll().y;
-      const nr = this.nameRectDoc ? { ...this.nameRectDoc, top: this.nameRectDoc.top - sy, bottom: this.nameRectDoc.bottom - sy } : null;
-      ov.layout(this.anchorsPx, c.x, W, H, nr);
+      const span = this.pxPerUnitAt(this.stage.drone.root.position) * this.stage.drone.span;
+      const drone = this.droneScreenRect() ?? { left: c.x - span / 2, right: c.x + span / 2, top: c.y - span * 0.15, bottom: c.y + span * 0.15 };
+      const pad = 10;
+      const padded = { left: drone.left - pad, top: drone.top - pad, right: drone.right + pad, bottom: drone.bottom + pad };
+      // запретные зоны: шапка, полоса кнопки «Вернуть» (правый нижний угол), имя — если страница его не погасила
+      const obstacles: SRect[] = [
+        { left: 0, top: 0, right: W, bottom: HEADER_PX },
+        { left: W * 0.62, top: H - 112, right: W, bottom: H },
+      ];
+      const nameEl = this.ctx.layout.heroName;
+      if (visibleOpacity(nameEl) > 0.3) obstacles.push(fromDom(nameEl.getBoundingClientRect()));
+      ov.layout(this.anchorsPx, padded, W, H, obstacles);
     }
     ov.update(phase, this.anchorsPx, V2.callouts, this.eases);
   }
@@ -661,14 +886,38 @@ class Controller {
     if (p === 'approach' || p === 'replayIn') this.scrollAtStart = this.ctx.getScroll().y;
   }
 
-  /** Адаптивное качество: N медленных кадров подряд — шаг вниз по лестнице (core/quality.ts), сцена не выключается. */
-  private adaptQuality(deltaMs: number): void {
-    const q = this.governor?.frame(deltaMs);
+  /** Адаптивное качество (R38): скользящее окно кадров переднего плана; снижение и возврат (core/quality.ts). */
+  private qualityTick = 0;
+  private adaptQuality(deltaMs: number, hidden: boolean): void {
+    const g = this.governor;
+    if (!g) return;
+    const q = g.frame(deltaMs, hidden);
+    if (++this.qualityTick % 30 === 0) this.status.patch({ q: this.qualitySummary() });
     if (!q) return;
     if (this.stage.setQuality) this.stage.setQuality(q);
     else this.stage.resize(innerWidth, innerHeight, q.dpr);
-    this.status.patch({ qualityLevel: q.level });
-    this.status.note('ok', `качество снижено: dpr ${q.dpr}, небо ${q.skyScale}${q.skyEvery > 1 ? ' через кадр' : ''}`);
+    const up = q.level < (this.status.s.qualityLevel ?? 0);
+    this.status.patch({ qualityLevel: q.level, q: this.qualitySummary() });
+    this.status.note('ok', `качество ${up ? 'возвращено' : 'снижено'}: уровень ${q.level}, dpr ${q.dpr}, небо ${q.skyScale}${q.skyEvery > 1 ? ' через кадр' : ''}`);
   }
 
 }
+
+/** Видимость элемента: произведение opacity его и предков (до 6 уровней); без getComputedStyle — 1. */
+function visibleOpacity(el: Element | null): number {
+  let o = 1;
+  let n: Element | null = el;
+  for (let i = 0; n && i < 6; i++, n = n.parentElement) {
+    try {
+      const cs = getComputedStyle(n);
+      const v = parseFloat(cs.opacity);
+      if (Number.isFinite(v)) o *= v;
+      if (cs.visibility === 'hidden' || cs.display === 'none') return 0;
+    } catch {
+      return o;
+    }
+  }
+  return o;
+}
+
+type SkyHaze = (h: number, t: number, color: [number, number, number], shade: [number, number, number]) => void;

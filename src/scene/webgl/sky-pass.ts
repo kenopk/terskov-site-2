@@ -14,6 +14,7 @@ import {
   OrthographicCamera,
   RawShaderMaterial,
   RedFormat,
+  NormalBlending,
   RepeatWrapping,
   Scene,
   SphereGeometry,
@@ -25,7 +26,7 @@ import {
   type IUniform,
 } from 'three';
 import { makeNoise, NOISE_SIZE } from '../sky/noise.ts';
-import { BLIT_FRAG, ENV_FRAG, ENV_VERT, SKY_FRAG, SKY_VERT, skyDefines } from '../sky/sky-shader.ts';
+import { BLIT_FRAG, ENV_FRAG, ENV_VERT, HAZE_FRAG, SKY_FRAG, SKY_VERT, skyDefines } from '../sky/sky-shader.ts';
 import type { SkyUniforms } from '../sky/sky-model.ts';
 
 type U = Record<string, IUniform>;
@@ -57,6 +58,10 @@ export class SkyPass {
   private readonly cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   readonly envScene = new Scene();
   private readonly envMat: RawShaderMaterial;
+  private readonly hazeMat: RawShaderMaterial;
+  private readonly hazeScene = new Scene();
+  /** сила дымки 0…1 (R33, проход сквозь облачную гряду) */
+  haze = 0;
   readonly flow = new Vector2();
   /** доля разрешения холста для неба */
   scale = 0.5;
@@ -84,6 +89,7 @@ export class SkyPass {
         uFwd: { value: new Vector3(0, 0, -1) },
         uTan: { value: new Vector2(0.5, 0.31) },
         uFlow: { value: this.flow },
+        uAlt: { value: 1 },
       },
       depthTest: false,
       depthWrite: false,
@@ -113,11 +119,54 @@ export class SkyPass {
     });
     const dome = new Mesh(new SphereGeometry(10, 48, 24), this.envMat);
     this.envScene.add(dome);
+
+    this.hazeMat = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: SKY_VERT,
+      fragmentShader: HAZE_FRAG,
+      uniforms: {
+        uNoise: { value: this.noise },
+        uHaze: { value: 0 },
+        uT: { value: 0 },
+        uColor: { value: new Vector3(0.95, 0.95, 0.97) },
+        uShade: { value: new Vector3(0.7, 0.75, 0.88) },
+        uAspect: { value: 1.6 },
+      },
+      transparent: true,
+      blending: NormalBlending,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const hq = new Mesh(tri, this.hazeMat);
+    hq.frustumCulled = false;
+    this.hazeScene.add(hq);
+  }
+
+  /** Высота над облаками (R33): 1 — как в hero, ~0,4 — у кромки облаков. */
+  setAltitude(alt: number): void {
+    this.skyMat.uniforms.uAlt!.value = Math.max(0.3, Math.min(1.5, alt));
+  }
+
+  /** Дымка: сила 0…1, время (клочья бегут), цвета sRGB 0…1. */
+  setHaze(h: number, t: number, color: [number, number, number], shade: [number, number, number]): void {
+    this.haze = h;
+    const u = this.hazeMat.uniforms;
+    u.uHaze!.value = h;
+    u.uT!.value = t;
+    (u.uColor!.value as Vector3).set(color[0], color[1], color[2]);
+    (u.uShade!.value as Vector3).set(shade[0], shade[1], shade[2]);
+  }
+
+  /** Слой дымки поверх всего (после моделей витрины). */
+  renderHaze(renderer: WebGLRenderer, aspect: number): void {
+    if (this.haze < 0.003) return;
+    this.hazeMat.uniforms.uAspect!.value = aspect;
+    renderer.render(this.hazeScene, this.cam);
   }
 
   /** Все программы — для проверки компиляции заранее. */
   get materials(): RawShaderMaterial[] {
-    return [this.skyMat, this.blitMat, this.envMat];
+    return [this.skyMat, this.blitMat, this.envMat, this.hazeMat];
   }
 
   setSize(canvasW: number, canvasH: number): void {
@@ -175,6 +224,7 @@ export class SkyPass {
     this.skyMat.dispose();
     this.blitMat.dispose();
     this.envMat.dispose();
+    this.hazeMat.dispose();
     this.quad.geometry.dispose();
   }
 }

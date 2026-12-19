@@ -22,7 +22,7 @@ import type { Project } from '../content/projects.ts';
 import { LANGS, type Lang, type PreloaderEvent, type SectionId } from '../content/schema.ts';
 import { LANG_META, LANG_STORAGE_KEY, otherLang } from '../shared/langs.ts';
 import { detectLang } from '../shared/lang.ts';
-import { NAV_SECTIONS, SECTION_LAYOUT } from '../shared/layout.ts';
+import { NAV_SECTIONS, SECTION_LAYOUT, SHOWCASE_INDEX_OVERLAP_SVH, SHOWCASE_LAYOUT } from '../shared/layout.ts';
 import { ROUTES, type Route, routePath } from '../shared/routes.ts';
 import { type Dictionaries, buildDictionaries, translator } from './dictionary.ts';
 import { attrs, esc, jsonForScript } from './html.ts';
@@ -44,13 +44,23 @@ export interface ExhibitAssets {
   /** Путь модели от корня сайта (без base; в превью — *.gltf.json) или null — файла нет */
   model: string | null;
   temporary: boolean;
-  /** Запасные кадры: общий вид и разнесённый вид (WebP с размерами) */
+  /** Запасные кадры: общий вид, разнесённый вид и (у моделей с «действием», С-ФС12) кадр действия (WebP с размерами) */
   hero?: ImageRef;
   exploded?: ImageRef;
+  action?: ImageRef;
 }
 
-/** Высота секции-витрины проекта (в svh): кадр закреплён, пока секция прокручивается (≈150–200). */
-export const EXHIBIT_HEIGHT_SVH = 180;
+/** Высота секции-витрины проекта в широком окне (svh); все токены витрины — SHOWCASE_LAYOUT (src/shared/layout.ts). */
+export const EXHIBIT_HEIGHT_SVH = SHOWCASE_LAYOUT.wide.heightSvh;
+
+/** CSS-переменные витрины из токенов (на section.showcase): CSS выбирает набор по SHOWCASE_WIDE_QUERY. */
+export const showcaseVars = () => [
+  `--exhibit-h-wide:${SHOWCASE_LAYOUT.wide.heightSvh}`,
+  `--exhibit-overlap-wide:${SHOWCASE_LAYOUT.wide.overlapSvh}`,
+  `--exhibit-h-stacked:${SHOWCASE_LAYOUT.stacked.heightSvh}`,
+  `--exhibit-overlap-stacked:${SHOWCASE_LAYOUT.stacked.overlapSvh}`,
+  `--showcase-index-overlap:${SHOWCASE_INDEX_OVERLAP_SVH}`,
+].join(';');
 
 export interface RenderContext {
   content: Content;
@@ -386,7 +396,7 @@ const featuredOf = (c: RenderContext) => c.content.projects.filter((p) => p.feat
 // ---------- витрина проектов (R29/R30) ----------
 
 /** Запасной кадр витрины (без WebGL, reduced motion, пока модель грузится): img с размерами — без CLS. */
-function exhibitStill(img: ImageRef | undefined, kind: 'hero' | 'exploded'): string {
+function exhibitStill(img: ImageRef | undefined, kind: 'hero' | 'exploded' | 'action'): string {
   if (!img) return '';
   return `<img${attrs({ class: `exhibit__still exhibit__still--${kind}`, src: img.src, width: img.width, height: img.height, alt: '', loading: 'lazy', decoding: 'async', 'data-exhibit-still': kind })}>`;
 }
@@ -412,12 +422,16 @@ function exhibit(c: RenderContext, t: T, p: Project, i: number): string {
   const a = c.assets.exhibits?.[p.slug];
   const temporary = a?.temporary ?? p.media?.temporary ?? false;
   const hasModel = Boolean(p.media);
-  const stills = `${exhibitStill(a?.hero, 'hero')}${exhibitStill(a?.exploded, 'exploded')}`;
+  const stills = `${exhibitStill(a?.hero, 'hero')}${exhibitStill(a?.exploded, 'exploded')}${exhibitStill(a?.action, 'action')}`;
   const tags = p.tags.length ? `<ul class="exhibit__tags">${p.tags.map((g) => `<li class="exhibit__tag">${esc(g)}</li>`).join('')}</ul>` : '';
-  const copy = `${tx(t, k('title'), 'h3', { id: `exhibit-${p.slug}-title`, class: 'exhibit__title', 'data-flow': 'words' })}
+  // R35: крупно — короткое название (1–2 строки), мелко — полное (пусто, если совпадает), одна строка-суть,
+  // статус и теги, кнопка; прогресс проекта — тонкая полоса внутри плашки
+  const copy = `${tx(t, k('shortTitle'), 'h3', { id: `exhibit-${p.slug}-title`, class: 'exhibit__title', 'data-flow': 'words' })}
+${tx(t, k('titleSub'), 'p', { class: 'exhibit__subtitle' })}
 ${tx(t, k('lead'), 'p', { class: 'exhibit__lead', 'data-flow': 'lines' })}
 <div class="exhibit__meta" data-flow="item">${tx(t, `status.${p.status}`, 'span', { class: 'exhibit__status' })}${tags}</div>
-<div class="exhibit__actions" data-flow="item">${exhibitRepo(p, t)}${hasModel && temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'exhibit__temp' }) : ''}</div>`;
+<div class="exhibit__actions" data-flow="item">${exhibitRepo(p, t)}${hasModel && temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'exhibit__temp' }) : ''}</div>
+<div class="exhibit__rail" aria-hidden="true"><span class="exhibit__progress"></span></div>`;
   return `<article${attrs({
     class: `exhibit exhibit--text-${side}`,
     id: `project-${p.slug}`,
@@ -425,12 +439,10 @@ ${tx(t, k('lead'), 'p', { class: 'exhibit__lead', 'data-flow': 'lines' })}
     'data-exhibit': p.slug,
     'data-side': side === 'left' ? '1' : '-1',
     'data-model-state': hasModel ? (a?.model ? 'pending' : 'missing') : 'none',
-    style: `--exhibit-h:${EXHIBIT_HEIGHT_SVH}`,
   })}>
 <div class="exhibit__frame">
 <div class="exhibit__stage" data-exhibit-stage aria-hidden="true">${stills || '<div class="exhibit__placeholder"></div>'}</div>
 <div class="exhibit__copy">${plate(side, copy, 'exhibit__plate')}</div>
-<div class="exhibit__rail" aria-hidden="true"><span class="exhibit__progress"></span></div>
 </div>
 </article>`;
 }
@@ -469,7 +481,7 @@ ${tx(t, 'site.role', 'p', { class: 'hero__role', 'data-flow': 'words' })}
 ${plate('left', paras(c, t, 'hero', 'hero__lead'), 'hero__plate')}
 <figure${attrs({ class: 'drone', 'aria-label': t('ui.droneFigure'), 'data-i18n-attr': 'aria-label:ui.droneFigure', 'data-drone-figure': true })}>
 <div class="drone__slot" data-drone-slot>${still}</div>
-<figcaption class="drone__caption">
+<figcaption class="drone__caption" data-drone-caption>
 ${drone.temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'drone__temp tag', 'data-drone-temp': true }) : ''}
 <button type="button" class="drone__closeup" data-closeup hidden aria-pressed="false">${tx(t, 'ui.closeUp', 'span', { 'data-closeup-label': true })}</button>
 </figcaption>
@@ -501,7 +513,7 @@ function projectsSection(c: RenderContext, t: T): string {
     ? tx(t, 'ui.allProjects', 'h3', { id: 'projects-index-title', class: 'showcase__index-title', 'data-flow': 'words' })
     : `<h3 id="projects-index-title" class="showcase__index-title" data-flow="words">${routeLink(c, t, 'projects', 'ui.allProjects')}</h3>`;
   const index = `<div class="showcase__index" aria-labelledby="projects-index-title" role="region">${plate('wide', `${indexTitle}\n${projectList(c.content.projects, t, 3, { idPrefix: 'index-', compact: true })}`)}</div>`;
-  return `<section id="projects" class="section showcase" aria-labelledby="projects-title" data-section="projects" data-text="wide">
+  return `<section id="projects" class="section showcase" aria-labelledby="projects-title" data-section="projects" data-text="wide" style="${showcaseVars()}">
 ${head}
 <div class="showcase__list">
 ${exhibits}

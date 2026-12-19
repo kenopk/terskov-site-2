@@ -3,6 +3,10 @@
     "ru": "Полётный контроллер на основе схемотехники Pixhawk",
     "en": "Flight controller based on Pixhawk schematics"
   },
+  "shortTitle": {
+    "ru": "Полётный контроллер",
+    "en": "Flight controller"
+  },
   "summary": {
     "ru": "Своя плата полётного контроллера для дронов. За основу взята схемотехника Pixhawk.",
     "en": "My own flight controller board for drones, based on Pixhawk schematics."

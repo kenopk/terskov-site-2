@@ -39,7 +39,13 @@ const MODEL_DONE: PreloaderEvent[] = ['model', 'model_fail', 'webgl_fail'];
 const SCENE_LATE: PreloaderEvent[] = ['fly_in', 'close_up', 'return', 'parked'];
 
 const now = () => performance.now() / 1000;
-const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
+/**
+ * Подстановка {name}. Значения нет — убираем и пустой «хвост» вокруг него (QA B12: было «ok,  KB»):
+ * «, {kb} KB» / « {kb} KB» исчезают целиком, остальные — пустой строкой.
+ */
+export const fill = (s: string, vars: Record<string, string | number>) => s
+  .replace(/,?\s*\{(\w+)\}\s*(KB|КБ|%)/g, (m, k: string) => (vars[k] === undefined || vars[k] === '' ? '' : m))
+  .replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
 const stamp = () => `[${String(Math.round(performance.now())).padStart(4, ' ')} ms] `;
 const wait = (s: number) => new Promise<void>((r) => window.setTimeout(r, s * 1000));
 
@@ -114,6 +120,7 @@ export function startPreloader(o: PreloaderOptions): Preloader {
 
   let started = false;
   const early: Array<[PreloaderEvent, Record<string, string | number>]> = [];
+  let lastKb: number | undefined;
   const push = (name: PreloaderEvent, vars: Record<string, string | number> = {}) => {
     const tpl = o.lines[name];
     if (!tpl || folding) return;
@@ -200,10 +207,13 @@ export function startPreloader(o: PreloaderOptions): Preloader {
       if (name === 'model') modelFraction = 1;
       updateBar();
       if (SCENE_LATE.includes(name) && (folding || readyQueued)) return;
+      // размер модели: от сцены или последний из progress() (QA B12)
+      if (name === 'model' && vars?.kb === undefined && lastKb !== undefined) vars = { ...vars, kb: lastKb };
       if (!o.repeat && !readyQueued) push(name, vars);
       void tryReady();
     },
     progress(fraction, kb) {
+      if (kb !== undefined && kb > 0) lastKb = Math.round(kb);
       modelFraction = Math.max(modelFraction, Math.min(1, fraction));
       updateBar();
       // строка с процентом — не чаще, чем раз в четверть

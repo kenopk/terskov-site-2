@@ -84,7 +84,11 @@ export function esp32Drivers() {
     const l = 21;
     moduleBoard(m, 'button', cx, ZM, w, l);
     const c = m.part('button_parts', 'components', [0, 9, 0], 3);
-    put(c, tact(cx, ZM + 2.5, { s: 6, capR: 1.8, capH: 1.6 }), { body: 'plastic_black', frame: 'steel', cap: 'accent' });
+    const tc = tact(cx, ZM + 2.5, { s: 6, capR: 1.8, capH: 1.6 });
+    put(c, tc, { body: 'plastic_black', frame: 'steel' });
+    // колпачок — отдельный узел: действие «нажатие» (R36), при разлёте поднимается выше корпуса кнопки
+    const capN = m.part('button_cap', 'components', [0, 14, 0], 3, {}, { action: { type: 'press', axis: [0, -1, 0], depth: 1.0, note: 'ход колпачка вниз; ход утрирован для читаемости' } });
+    capN.add('accent', tc.cap, null, 35);
     putPassives(c, [[cx - 4.5, ZM + 7.4, 0, 'r'], [cx + 4.5, ZM + 7.4, 0, 'c']]);
     m.anchor('button', [cx, 3.6, ZM + 2.5], 'Кнопка', 'Button', 'button_parts');
   }
@@ -121,18 +125,13 @@ export function esp32Drivers() {
     d.add('plastic_black', place(rbox(25, 0.9, 16.5, 0.4, 0.15, 1), at(cx, 0.45, pz)), null, 30);
     d.add('glass_dark', place(rbox(24.4, 0.7, 15.6, 0.3, 0.12, 1), at(cx, 1.2, pz)), null, 30);
     d.add('flex', place(box(11, 0.12, 2.6), at(cx, 0.08, pz + 9.4)));
-    // изображение на экране: волна и шкала (без текста и чисел)
-    const lines = [];
-    const ys = 1.56;
-    let prev = null;
-    for (let i = 0; i <= 28; i++) {
-      const x = cx - 10.2 + (i / 28) * 20.4;
-      const zz = pz + 1.2 - Math.sin((i / 28) * Math.PI * 2.4) * 2.6;
-      if (prev) lines.push(placeFlat(prev[0], prev[1], x, zz, 0.36, ys));
-      prev = [x, zz];
-    }
-    for (let i = 0; i < 6; i++) lines.push(place(box(1.6, 0.04, 0.5 + i * 0.0), at(cx - 9.6 + i * 2.2, ys, pz - 5.4)));
-    d.add('screen_line', merge(lines));
+    // активная зона OLED — отдельная плоскость с UV 0..1 (u → +X, v = 1 у дальнего края −Z: «верх» экрана
+    // при взгляде спереди). Материал oled_screen_mat: чёрный, emissive погашен; сцена кладёт CanvasTexture
+    // с синусоидой в emissiveMap (R36). Пропорция 2:1, как у дисплея 128×64.
+    const AW = 21.6;
+    const AH = 10.8;
+    const scr = m.part('oled_screen', 'components', [0, 10, 0], 2, { aspect: 2, pixels: [128, 64], uv: 'u→+X, v=1 у края −Z (верх экрана); CanvasTexture с flipY=true по умолчанию — изображение прямое' });
+    scr.addRaw('oled_screen_mat', new THREE.PlaneGeometry(AW, AH, 1, 1), new THREE.Matrix4().makeRotationX(-Math.PI / 2).premultiply(at(cx, 1.565, pz - 1.0)));
     m.anchor('display', [cx, 1.6, pz], 'Дисплей', 'Display', 'display_panel');
   }
   // 4) карта памяти
@@ -156,6 +155,15 @@ export function esp32Drivers() {
   }
 
   m.anchor('wifi', [MX, 3.2, DZ], 'Модуль Wi-Fi', 'Wi-Fi module', 'shield');
+  m.demo = {
+    note: 'R36: сценарий действия, секунды от начала фазы turn; синусоиду рисует сцена в CanvasTexture (emissiveMap материала oled_screen_mat)',
+    steps: [
+      { at: 0, dur: 0.12, node: 'button_cap', do: 'press' },
+      { at: 0.12, dur: 0.18, node: 'button_cap', do: 'release' },
+      { at: 0.15, dur: 0.3, material: 'oled_screen_mat', intensity: 2.2, map: 'sine' },
+      { at: 0.15, dur: 3.0, material: 'oled_screen_mat', do: 'scroll-sine' },
+    ],
+  };
   return m;
 }
 

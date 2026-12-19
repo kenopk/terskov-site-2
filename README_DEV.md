@@ -109,18 +109,31 @@ src/main.ts (клиент) ─ client/i18n.ts + lang-transition.ts — язык 
 (все 11, без описаний; на полной сборке заголовок индекса — ссылка на страницу проектов).
 
 ```
-<article class="exhibit exhibit--text-left|right" id="project-<slug>" data-exhibit="<slug>" data-side="1|-1"
-         data-model-state="pending|missing|none → loading|ready|failed" style="--exhibit-h:180">   высота 180svh
+<article class="exhibit exhibit--text-left|right" id="project-<slug>" data-exhibit="<slug>" data-side="1|-1" data-still="hero|exploded|action"
+         data-model-state="pending|missing|none → loading|ready|failed">   высота var(--exhibit-h) svh
   <div class="exhibit__frame">                position: sticky; top: 0; height: 100svh
-    <div data-exhibit-stage aria-hidden>      область модели напротив текста; внутри img render-hero/exploded (lazy, с размерами)
-    <div class="exhibit__copy"> плашка: h3 (Commissioner 12°), одна строка-суть, статус-огонь + теги,
-                                «Репозиторий ↗» (несколько ссылок — по кнопке; нет — «Репозиторий скоро»), «Модель временная»
-    <div class="exhibit__rail">               шкала прогресса (scaleX(var(--p)))
+    <div data-exhibit-stage aria-hidden>      область модели напротив текста; внутри img render-hero/exploded/action (lazy, с размерами)
+    <div class="exhibit__copy"> плашка: h3 = shortTitle (Commissioner 12°), полное название мелко, одна строка-суть,
+                                статус-огонь + теги, «Репозиторий ↗» (несколько ссылок — по кнопке; нет — «Репозиторий скоро»),
+                                «Модель временная», шкала прогресса .exhibit__rail (scaleX(var(--p)))
 ```
 
-- Высота пина — `EXHIBIT_HEIGHT_SVH` в `src/render/pages.ts` (CSS-переменная `--exhibit-h`).
-- `src/client/showcase.ts`: ScrollTrigger на каждую секцию → `--p` (0…1) и `.is-exploded` (общий вид → разнесённый
-  у запасных кадров), события видимости; сцене — `ctx.showcase.items[]` (контракт v3).
+- Высота пина и перекрытие соседних секций — токены `SHOWCASE_LAYOUT` / `SHOWCASE_WIDE_QUERY` в `src/shared/layout.ts`
+  (раунд 1, R33): wide (≥ 768 px, альбом) — 180 svh, наезд следующей секции 63 svh (шаг 117 svh), «Все проекты» наезжает
+  на 24 svh; stacked (телефон, портрет) — 117 svh без наезда. Пререндер кладёт их переменными на `section.showcase`,
+  CSS выбирает набор (`--exhibit-h`, `--exhibit-overlap`); сверка CSS ↔ токены — `tests/showcase-layout.test.ts`.
+  Наезжающие секции `pointer-events: none`, кликабельна только плашка.
+- R35: wide — плашка `min(max(30vw, 360px), 600px)`, модель в зоне 54vw; кегль заголовка считается от ширины плашки
+  (длинная строка 2-строчного короткого названия ≈ 7,4 em). Крупно — `project.json → shortTitle` (необязательно; только
+  слова из `title` того же языка — проверяет сборка), мелко — полное `title` (пусто, если совпадает). Прогресс проекта —
+  тонкая полоса внутри плашки.
+- `src/client/showcase.ts`: ScrollTrigger на каждую секцию → `--p` (0…1) и `data-still` = `hero | exploded | action`
+  (запасные кадры, `stillView()`), события видимости; сцене — `ctx.showcase.items[]` с `copy` (плашка) и `label()`
+  (короткое название на текущем языке) — контракт v4.
+- Запасные кадры по шкале витрины сцены (раунд 2, С-ФС12; `docs/scene/showcase.md`): разнесённый — пин 0,2…0,55
+  (`STILL_EXPLODED`), кадр действия `render-action` — с 0,6 (`STILL_ACTION_AT`, есть у fingerprint-login, card-access,
+  esp32-drivers), иначе общий вид. Кадра нет в разметке — он не выбирается. `project.json → model.renders.action` —
+  необязательно (по умолчанию `render-action.png` рядом с моделью; нет файла — молча пропускается).
 - Модель рисует сцена на своём холсте в прямоугольнике `stage`; когда сообщит `ctx.report.exhibit(slug, 'ready')`,
   запасные кадры гаснут. Без сцены, без WebGL, при reduced motion или «паузе» без `setPaused` — кадры остаются.
 - Модели и рендеры: `project.json → model` (см. `content/projects/_template/README.md`); сборка —
@@ -131,6 +144,24 @@ src/main.ts (клиент) ─ client/i18n.ts + lang-transition.ts — язык 
   классы `html.motion-enabled` / `html.motion-reduced` ставит ещё встроенный скрипт в `<head>`).
   Иначе — «Пауза анимации» (`motion.paused`, `aria-pressed`): `html.motion-paused` останавливает CSS-анимации,
   сцене — событие `motionpause` и `api.setPaused()`; если метода нет, страница перестаёт вызывать её тики.
+- Кнопки героя (раунд 1): «Рассмотреть ближе / Вернуть» — правый нижний угол первого экрана (≥ 1024) или справа под
+  дроном (телефон); гаснут визуально после 15 % прокрутки героя (`HERO_AWAY_AT`, остаются для клавиатуры и диктора).
+  «Модель временная» при работающей сцене — только для диктора (видимую подпись даёт HUD-ярлык сцены), без сцены — видна.
+  Кнопка паузы: подпись «Пауза анимации» ↔ «Продолжить анимацию» (`ui.motionResume`) и `aria-pressed`.
+- **Крупный план дрона (раунд 2, R32)**:
+  - С-ФС10: `report.state('closeup')` → `.hero.is-drone-closeup` (`drone-ui.ts`): имя, роль, дымка, тело и фон плашки героя
+    гаснут opacity + `translate` у самих элементов (у предков с `backdrop-filter` opacity не трогаем), блок имени после
+    угасания — `visibility: hidden` (сцена по нему перестаёт обходить имя). `returning` / `rest` — возвращаются. Раскладка не двигается.
+  - С-ФС11: «Вернуть» на крупном плане — `position: fixed` в нижней полосе 112 px справа (`right: max(5vw, margin)`,
+    `bottom: 32px`); фигура `.drone` на это время поднимается над плашками. По `report.modelRect('drone', rect | null)`
+    `drone-ui.setModelRect()` считает `closeupButtonBottom()`: если габарит дрона задевает кнопку — `--closeup-bottom`
+    (не ниже 8 px). Подпись `.drone__caption` держит `min-height: 44px` — на телефоне уход кнопки не сдвигает поток.
+  - С-ФС16 (CLS): выноски в режиме `hidden` имеют ту же геометрию, что в `live` (корень `fixed; inset: 0`, бирки
+    `absolute` в (0, 0), `opacity: 0` — диктору доступны); смена `hidden ↔ live` ничего не перемещает, только `.is-on`
+    и `transform` от сцены. В потоке — только `static` (reduced motion / без WebGL) и без JS.
+  - `ctx.layout.plates` — все `[data-plate]` страницы (дрон их обходит); `ctx.version = 4`.
+- `.exhibit__rail` (С-ФС13) — только внутри плашки проекта (раунд 1), отдельной линии в небе нет.
+- Горизонтальной прокрутки нет: `overflow-x: clip` на `html` (иначе overflow body уходит на окно), `main`, `.hero`, шапке.
 - Навыки — теги (части строки значения по «,» и «;», только если на обоих языках их поровну), обязанности — строки.
 
 ## Превью для владельца (артефакт claude.ai)

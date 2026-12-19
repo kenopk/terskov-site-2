@@ -1,8 +1,10 @@
 /**
  * Контракт между страницей (full-stack: src/main.ts, src/client/*) и сценой
- * (src/scene/ — зона разработчика сцены). Версия контракта: 3 (витрина проектов R29–R31, 2026-12-19).
+ * (src/scene/ — зона разработчика сцены). Версия контракта: 4 (страница отдаёт version: 4 и все поля v4, 2026-12-19).
  * v3 добавляет к v2 (всё прежнее без изменений): ctx.showcase, ctx.report.exhibit, ctx.motion.{systemReduced, paused},
  * события 'showcase' и 'motionpause', необязательные SceneApi.enableMotion / setPaused.
+ * v4 (раунд 2, R32–R38; всё необязательно — сцена работает и с v3): ShowcaseItem.copy / label(), layout.plates,
+ * report.modelRect (габарит дрона на крупном плане для кнопки «Вернуть»). Заявки — docs/requests/scene.md.
  *
  * Сцена экспортирует из src/scene/index.ts функцию `mount(ctx: SceneContext): SceneApi | Promise<SceneApi>`.
  * Пока файла нет, main.ts её не загружает (import.meta.glob пуст) — страница работает без сцены:
@@ -73,13 +75,16 @@ export interface ScrollState {
 }
 
 /**
- * Секция-витрина главного проекта (R29/R30). Разметка — src/render/pages.ts → exhibit():
- *   <article data-exhibit="<slug>" id="project-<slug>">  высота var(--exhibit-h)·svh (≈180), задаёт длину «пина»
+ * Секция-витрина главного проекта (R29/R30, раунд 1: R33/R35). Разметка — src/render/pages.ts → exhibit():
+ *   <article data-exhibit="<slug>" id="project-<slug>">  высота var(--exhibit-h)·svh, задаёт длину «пина»; соседние
+ *                                                         секции НАЕЗЖАЮТ друг на друга на var(--exhibit-overlap)·svh
+ *                                                         (токены SHOWCASE_LAYOUT в src/shared/layout.ts: wide 180/63, stacked 117/0;
+ *                                                         wide = SHOWCASE_WIDE_QUERY) — окна видимости соседних проектов перекрываются
  *     <div class="exhibit__frame">                       position: sticky; top: 0; height: 100svh — кадр на экран
- *       <div data-exhibit-stage>                         область модели (половина кадра напротив текста); тут же
- *                                                         запасные кадры render-hero/exploded (img), пока модель не 'ready'
- *       <div class="exhibit__copy">                       плашка: название, суть, статус и теги, «Репозиторий ↗», «Модель временная»
- *       <div class="exhibit__rail">                       шкала прогресса (CSS var --p)
+ *       <div data-exhibit-stage>                         зона модели: wide — 54vw у края напротив плашки (модель 45–55 % ширины),
+ *                                                         stacked — верхние 50svh на всю ширину; тут же запасные кадры, пока не 'ready'
+ *       <div class="exhibit__copy">                       плашка ≤ 30 % ширины (wide): короткое название, полное мелко, суть, статус и теги,
+ *                                                         «Репозиторий ↗», «Модель временная», шкала прогресса (.exhibit__rail, CSS var --p)
  * Сцена рисует модель на своём фиксированном холсте в прямоугольнике stage.getBoundingClientRect()
  * (мерить в тике или на resize/scroll): появление при входе кадра, вращение по прогрессу, разнесённый вид
  * в середине, подписи частей — в ctx.layer, сборка обратно к концу. Текста от сцены не требуется.
@@ -105,6 +110,12 @@ export interface ShowcaseItem {
   enter(): number;
   /** Кадр хотя бы частично на экране */
   visible(): boolean;
+  /** v4 (необязательно): плашка текста проекта (.exhibit__copy [data-plate]) — сцена держит модель, подписи и дрон вне её.
+   *  Нет — сцена ищет [data-plate] / .exhibit__copy в frame сама. */
+  copy?: HTMLElement;
+  /** v4 (необязательно): короткое название проекта на текущем языке (shortTitle) — ярлык HUD-трекера модели.
+   *  Нет — сцена берёт текст .exhibit__title (обрезает до 28 знаков). */
+  label?(): string;
 }
 
 /** Состояние модели проекта: страница по нему прячет запасной кадр ('ready') или оставляет его ('failed'). */
@@ -132,8 +143,8 @@ export interface SceneEvents {
 }
 
 export interface SceneContext {
-  /** Версия контракта (страница отдаёт 3; поля v3 помечены «v3» и необязательны для совместимости с тестами v2) */
-  version: 2 | 3;
+  /** Версия контракта (страница отдаёт 4; поля v3/v4 помечены и необязательны для совместимости с тестами v2/v3) */
+  version: 2 | 3 | 4;
   data: SiteData;
   /** Текущий язык (меняется без перезагрузки) */
   getLang(): Lang;
@@ -158,6 +169,9 @@ export interface SceneContext {
     sections: Partial<Record<SectionId, HTMLElement>>;
     /** Сторона дрона по секциям: −1 слева, 0 центр, 1 справа (R9; дублирует drone.config, источник — раскладка страницы) */
     droneX: Record<SectionId, -1 | 0 | 1>;
+    /** v4 (необязательно): плашки текста, под которые дрон не должен заходить (сцена меряет их rect в тике
+     *  и обходит видимые). Нет — сцена берёт document.querySelectorAll('[data-plate]'). */
+    plates?: HTMLElement[];
   };
 
   /** Витрина проектов главной (v3, R29) — в порядке на странице */
@@ -214,6 +228,13 @@ export interface SceneContext {
     firstFrame(): void;
     /** Состояние модели проекта витрины (v3): 'ready' — страница гасит запасной кадр, 'failed' — оставляет */
     exhibit?(slug: string, state: ExhibitState): void;
+    /**
+     * v4 (необязательно): экранный габарит модели, px окна (getBoundingClientRect-подобный), или null — модели нет в кадре.
+     * target 'drone' — дрон на крупном плане (R32): кнопку «Вернуть» ставьте вне этого прямоугольника. Сцена держит
+     * дрон на крупном плане выше нижней полосы 112 px (CLOSEUP_BOTTOM_RESERVE_PX в src/scene/core/framing.ts) и ниже
+     * шапки 72 px — правый нижний угол свободен. Вызывается при изменении больше чем на 2 px.
+     */
+    modelRect?(target: 'drone' | string, rect: { left: number; top: number; width: number; height: number } | null): void;
   };
 }
 

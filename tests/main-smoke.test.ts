@@ -50,12 +50,17 @@ describe('клиент: главная (превью)', () => {
     expect(document.querySelector<HTMLElement>('[data-motion-ctl]')!.hidden).toBe(false);
     expect(pause.hidden).toBe(false);
     expect(document.querySelector<HTMLButtonElement>('[data-motion-enable]')!.hidden).toBe(true);
+    const pauseLabel = pause.querySelector<HTMLElement>('.motion-ctl__label')!;
+    expect(pauseLabel.dataset.i18n).toBe('ui.motionPause');
     pause.click();
     expect(pause.getAttribute('aria-pressed')).toBe('true');
+    // QA B10: подпись говорит, что сделает нажатие
+    expect(pauseLabel.dataset.i18n).toBe('ui.motionResume');
     expect(document.documentElement.classList.contains('motion-paused')).toBe(true);
     expect(localStorage.getItem('motion.paused')).toBe('1');
     pause.click();
     expect(document.documentElement.classList.contains('motion-paused')).toBe(false);
+    expect(pauseLabel.dataset.i18n).toBe('ui.motionPause');
 
     // статичный крупный план без сцены: выноски списком
     document.querySelector<HTMLButtonElement>('[data-closeup]')!.click();

@@ -70,10 +70,19 @@ export function initMotionControls(o: {
 
   html.classList.toggle('motion-enabled', prefs.enabled);
   html.classList.toggle('motion-reduced', prefs.reduced);
+  const label = pause.querySelector<HTMLElement>('.motion-ctl__label');
   const render = () => {
     enable.hidden = !prefs.reduced;
     pause.hidden = prefs.reduced;
     pause.setAttribute('aria-pressed', String(prefs.paused));
+    // QA B10: подпись говорит, что сделает нажатие; ключ словаря меняется вместе с ней (смена языка подхватит)
+    if (label) {
+      const key = prefs.paused ? 'ui.motionResume' : 'ui.motionPause';
+      if (label.dataset.i18n !== key) {
+        label.dataset.i18n = key;
+        label.textContent = o.t(key);
+      }
+    }
     html.classList.toggle('motion-paused', prefs.paused && !prefs.reduced);
     box.hidden = false;
   };

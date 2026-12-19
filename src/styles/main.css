@@ -100,7 +100,10 @@
 
 /* ---------- основа ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: calc(var(--header-h) + 16px); }
+/* QA B3: горизонтальной прокрутки нет нигде. Пока у html overflow visible, overflow body переносится на окно
+   (clip → hidden: scrollTo/свайп всё равно сдвигают страницу вбок), поэтому clip ставим на html — тогда и body
+   режет своё содержимое сам. Причины (дымка героя, скошенные фоны плашек за краем) обрезаны и на месте. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: calc(var(--header-h) + 16px); overflow-x: clip; }
 html.is-loading, html.menu-open { overflow: hidden; }
 body {
   margin: 0;
@@ -119,7 +122,7 @@ p, h1, h2, h3, dl, dd, figure, ul { margin: 0; }
 ul { padding: 0; list-style: none; }
 [hidden] { display: none !important; }
 ::selection { background: var(--ink); color: rgb(var(--plate)); }
-main { position: relative; z-index: var(--z-content); display: block; }
+main { position: relative; z-index: var(--z-content); display: block; overflow-x: clip; }
 /* Lenis (рекомендованные правила пакета) */
 html.lenis, html.lenis body { height: auto; }
 .lenis.lenis-smooth { scroll-behavior: auto !important; }
@@ -175,7 +178,9 @@ main:focus { outline: none; }
 .scene-ready .sky__poster { opacity: 0; }
 .sky__scene { position: absolute; inset: 0; }
 .sky__scene canvas { width: 100%; height: 100%; }
-.leaders { position: fixed; inset: 0; z-index: var(--z-layer); pointer-events: none; }
+/* слой линий и бирок сцены: вне потока, ничего не сдвигает (CLS) и не расширяет страницу */
+.leaders { position: fixed; inset: 0; z-index: var(--z-layer); pointer-events: none; overflow: clip; contain: layout paint; }
+.leaders > :not(svg) { position: absolute; left: 0; top: 0; }
 
 /* ---------- плашка: полупрозрачная + размытие (R24), скос 12°, кромка signal ---------- */
 .plate { position: relative; z-index: var(--z-plate); }
@@ -227,7 +232,7 @@ main:focus { outline: none; }
 /* ---------- шапка: скошенный «язычок» у правого края ---------- */
 .site-header {
   position: fixed; inset: 0 0 auto 0; z-index: var(--z-header); height: var(--header-h);
-  display: flex; align-items: flex-start; pointer-events: none;
+  display: flex; align-items: flex-start; pointer-events: none; overflow-x: clip;
 }
 .site-header__name {
   pointer-events: auto; position: relative; margin: 10px 0 0 var(--margin); padding: 8px 14px;
@@ -302,6 +307,7 @@ html:not(.js) .lang-switch__item[aria-current='true']::after { height: 2px; back
 
 /* первый экран: имя — самый крупный элемент, ничто его не перекрывает (R23) */
 .hero {
+  overflow-x: clip; /* дымка за именем шире блока имени (B3): обрезаем по краю окна, вертикаль не трогаем */
   min-height: calc(100svh - 64px);
   padding: calc(var(--header-h) + clamp(16px, 5vh, 52px)) 0 clamp(24px, 4vh, 48px);
   display: flex; flex-direction: column;
@@ -323,6 +329,21 @@ html:not(.js) .lang-switch__item[aria-current='true']::after { height: 2px; back
 .hero__plate { margin-top: clamp(20px, 4vh, 40px); }
 .hero__plate .plate__body { padding-block: 28px 32px; }
 .hero__lead { max-width: 34em; }
+/* С-ФС10 (R32): на крупном плане дрон по центру и широкий — текст первого экрана гаснет и возвращается на returning/rest.
+   Без сдвига раскладки: только opacity + translate у самих элементов (у предков с backdrop-filter opacity не трогаем —
+   размытие пропало бы, backdrop root): имя, роль, дымка (её backdrop-filter — на ней самой), тело и фон плашки (::before/::after).
+   Блок имени после угасания — visibility: hidden: сцена видит, что имя погашено (visibleOpacity), и не обходит его выносками. */
+.hero__name, .hero__role, .hero__haze, .hero__plate .plate__body, .hero__plate .plate__bg::before, .hero__plate .plate__bg::after {
+  transition: opacity 0.48s var(--e-enter), translate 0.48s var(--e-enter);
+}
+.hero__head { transition: visibility 0s; }
+.hero.is-drone-closeup .hero__head { visibility: hidden; transition: visibility 0s linear 0.3s; }
+.hero.is-drone-closeup :is(.hero__name, .hero__role, .hero__haze, .hero__plate .plate__body) {
+  opacity: 0; translate: 0 -10px; transition: opacity 0.28s var(--e-exit), translate 0.28s var(--e-exit);
+}
+.hero.is-drone-closeup .hero__plate .plate__bg::before, .hero.is-drone-closeup .hero__plate .plate__bg::after { opacity: 0; transition: opacity 0.28s var(--e-exit); }
+.hero.is-drone-closeup .hero__plate, .hero.is-drone-closeup .drone__temp { pointer-events: none; }
+.hero.is-drone-closeup .drone__temp { opacity: 0; }
 
 /* дрон в первом экране: место покоя (для сцены и статичного кадра) */
 .drone { position: relative; z-index: var(--z-drone); order: 2; display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 16px; pointer-events: none; }
@@ -331,15 +352,30 @@ html:not(.js) .lang-switch__item[aria-current='true']::after { height: 2px; back
 .drone__slot { position: relative; width: min(82vw, 420px); aspect-ratio: 1.6; transition: transform 0.6s var(--e-gust); }
 .drone__still { display: none; width: 100%; height: auto; }
 html:not(.js) .drone__still, .no-scene .drone__still { display: block; }
+/* кнопки героя (QA B6, АД 13): компактная группа у края кадра — телефон: справа под дроном,
+   ≥ 1024: правый нижний угол первого экрана (вне проекции дрона и в крупном плане); гаснут после 15 % прокрутки героя */
 .drone__caption {
-  position: relative;
+  position: relative; align-self: flex-end; margin-right: var(--margin);
   display: flex; align-items: center; gap: 12px; white-space: nowrap; pointer-events: auto;
+  transition: opacity 0.36s var(--e-release), transform 0.36s var(--e-release);
+}
+/* С-ФС11: кнопка на крупном плане уходит в фиксированную полосу у нижнего края — подпись держит высоту кнопки (без CLS) */
+.drone__caption { min-height: 44px; }
+/* только визуально: для диктора и клавиатуры кнопка остаётся (фокус с клавиатуры снова её показывает) */
+.drone__caption.is-away:not(:focus-within) {
+  opacity: 0; transform: translateY(12px); pointer-events: none;
+  transition: opacity 0.24s var(--e-exit), transform 0.24s var(--e-exit);
 }
 .drone__temp {
   padding: 6px 14px 7px; background: rgb(var(--plate) / var(--plate-a));
   -webkit-backdrop-filter: blur(14px) saturate(var(--sat)); backdrop-filter: blur(14px) saturate(var(--sat));
   box-shadow: inset 0 -1.5px 0 var(--ink);
   opacity: 0; transition: opacity 0.6s var(--e-enter);
+}
+/* сцена работает: «Модель временная» — часть HUD-ярлыка дрона (рисует сцена); здесь остаётся текстом для диктора */
+.js:not(.no-scene) .drone__temp {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; opacity: 1;
 }
 html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-state='failed']:not(.is-closeup) .drone__temp { opacity: 1; }
 .drone__closeup {
@@ -351,23 +387,32 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
 .drone__closeup:hover { background: rgb(var(--plate) / 0.7); }
 .drone__closeup:active { transform: scale(0.97); }
 .drone.is-closeup .drone__slot { transform: scale(1.2); }
+/* С-ФС11 (R32): «Вернуть» на крупном плане — нижняя полоса 112 px справа, вне габарита дрона (сцена держит его выше полосы;
+   по report.modelRect('drone') drone-ui при наложении опускает кнопку через --closeup-bottom). Фигура поднимается над
+   плашками соседней секции, пока идёт крупный план (кнопка и живые бирки — в её контексте наложения). */
+.drone[data-state='closeup'] { z-index: calc(var(--z-content) - 1); }
+.drone[data-state='closeup'] .drone__caption.is-away { opacity: 1; transform: none; pointer-events: auto; }
+.drone[data-state='closeup'] .drone__closeup {
+  position: fixed; right: max(5vw, var(--margin)); bottom: calc(var(--closeup-bottom, 32px) + env(safe-area-inset-bottom, 0px));
+  background: rgb(var(--plate) / 0.62); animation: closeup-btn-in 0.36s var(--e-enter) both;
+}
+@keyframes closeup-btn-in { from { opacity: 0; translate: 0 10px; } }
 
 @media (min-width: 1024px) {
   .hero { display: block; }
   .drone { position: absolute; inset: 0; display: block; margin: 0; }
   .drone__slot { position: absolute; left: 59%; top: 66%; width: clamp(280px, 26vw, 520px); transform: translate(-50%, -50%); }
-  .drone__caption { position: absolute; left: 59%; top: calc(66% + clamp(110px, 10vw, 200px)); transform: translateX(-50%); }
+  .drone__caption { position: absolute; left: auto; top: auto; right: var(--margin); bottom: clamp(20px, 4vh, 44px); margin: 0; }
   .drone.is-closeup .drone__slot { left: 62%; top: 69%; transform: translate(-50%, -50%) scale(1.7); }
   .hero__plate { width: min(48vw, 720px); }
 }
 
-/* выноски-характеристики: один <dl> в figure героя, всегда в DOM (a11y-v2) */
-.callouts:not(.is-live):not(.is-static) {
-  position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
-}
-html:not(.js) .callouts:not(.is-live) {
-  position: static !important; width: auto; height: auto; overflow: visible; clip: auto; clip-path: none; white-space: normal;
-}
+/* выноски-характеристики: один <dl> в figure героя, всегда в DOM (a11y-v2).
+   С-ФС16 (R32, CLS): в режиме hidden геометрия та же, что в live — корень фиксирован на весь экран, бирки absolute в (0, 0)
+   и прозрачны (opacity 0 оставляет их диктору, в отличие от visibility). Смена hidden ↔ live ничего не перемещает в
+   раскладке: сцена ставит бирки только transform, видимость — .is-on. Статичный список (is-static) и без JS — в потоке. */
+.js .callouts:not(.is-static) { position: fixed; inset: 0; z-index: var(--z-layer); margin: 0; pointer-events: none; overflow: clip; }
+.js .callouts:not(.is-static) .callout { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.24s var(--e-enter); }
 .callout {
   /* скос 12° через clip-path на самом элементе: размытие и прозрачность на одном элементе —
      иначе opacity родителя отключает backdrop-filter у потомка (backdrop root) */
@@ -381,8 +426,11 @@ html:not(.js) .callouts:not(.is-live) {
 }
 .callout__label { font-size: 14px; font-weight: 400; font-style: oblique 12deg; line-height: 1.3; }
 .callout__dd { font-size: var(--fs-value); font-weight: 500; line-height: 1.2; letter-spacing: 0.01em; }
-.callouts.is-live { position: fixed; inset: 0; z-index: var(--z-layer); pointer-events: none; }
-.callouts.is-live .callout { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.24s var(--e-enter); will-change: transform, opacity; }
+/* живые бирки (B14): фиксированный слой вне потока, бирки двигаются только transform; выход — сначала гаснут (drone-ui) */
+/* подписи частей моделей витрины (заявка сцены С-ФС8, АД 12): компактный чип 15 px, подложка плотнее (контраст ink ≥ 4,5:1 над любым небом) */
+.scene-part { min-height: 0; width: max-content; padding: 6px 12px 7px 16px; --cut: 9px; background: rgb(var(--plate) / 0.84); }
+.scene-part .callout__label { font-size: 15px; font-weight: 500; line-height: 1.25; }
+.callouts.is-live .callout { will-change: transform, opacity; }
 .callouts.is-live .callout.is-on { opacity: 1; }
 .callouts.is-static, html:not(.js) .callouts {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; pointer-events: none;
@@ -601,27 +649,41 @@ html:not(.js) .callouts:not(.is-live) {
   .lines__item { break-inside: avoid; }
 }
 
-/* ---------- витрина проектов (R29): секция-пин на проект, модель рисует сцена в [data-exhibit-stage] ---------- */
-.showcase { padding: clamp(24px, 5vh, 56px) 0 0; }
+/* ---------- витрина проектов (R29, R33, R35): секция-пин на проект, модель рисует сцена в [data-exhibit-stage] ----------
+   Токены высоты и перекрытия — SHOWCASE_LAYOUT (src/shared/layout.ts) → CSS-переменные на section.showcase.
+   Набор выбирается по SHOWCASE_WIDE_QUERY; текст запроса ниже должен совпадать с ним (tests/showcase-layout.test.ts).
+   stacked (телефон, портрет): модель сверху на всю ширину, плашка снизу; wide: модель сбоку 45–55 %, плашка ≤ 30 %. */
+.showcase {
+  padding: clamp(24px, 5vh, 56px) 0 0;
+  --exhibit-h: var(--exhibit-h-stacked, 117);
+  --exhibit-overlap: var(--exhibit-overlap-stacked, 0);
+  --index-overlap: 0;
+}
 .showcase__plate .plate__body { padding-bottom: calc(var(--pad) - 8px); }
 .showcase__plate .h2 { margin-bottom: 0; }
-.exhibit { position: relative; height: calc(var(--exhibit-h, 180) * 1svh); }
+/* секции наезжают друг на друга (overlap): пустые части секций и кадров не ловят клики — только плашка */
+.exhibit { position: relative; height: calc(var(--exhibit-h) * 1svh); pointer-events: none; }
+.exhibit + .exhibit { margin-top: calc(var(--exhibit-overlap) * -1svh); }
+.showcase__list > .exhibit:first-child { margin-top: calc(var(--exhibit-overlap) * -0.5svh); }
 .exhibit__frame { position: sticky; top: 0; height: 100svh; overflow: clip; display: flex; flex-direction: column; justify-content: flex-end; }
-.exhibit__stage { position: absolute; left: 0; right: 0; top: calc(var(--header-h) + 8px); height: 48svh; pointer-events: none; }
-.exhibit__copy { position: relative; z-index: var(--z-content); padding-bottom: clamp(20px, 5svh, 56px); }
-.exhibit__plate .plate__body { padding-block: 24px 28px; }
+.exhibit__stage { position: absolute; left: 0; right: 0; top: calc(var(--header-h) + 8px); height: 50svh; pointer-events: none; }
+.exhibit__copy { position: relative; z-index: var(--z-content); padding-bottom: clamp(20px, 5svh, 56px); pointer-events: auto; }
+.exhibit__plate .plate__body { padding-block: 22px 24px; }
+/* заголовок 1–2 строки: длинная строка короткого названия ≈ 7,4 em — кегль от ширины текста плашки, не больше 64 px */
 .exhibit__title {
-  max-width: 11em; font-size: clamp(2.125rem, 1.05rem + 3.6vw, 4.75rem); font-weight: 250; font-style: oblique 12deg;
-  line-height: 0.94; letter-spacing: -0.025em; text-wrap: balance; hyphens: manual;
+  max-width: 100%; font-size: clamp(2rem, calc((100vw - 2 * var(--margin)) / 7.6), 3.25rem); font-weight: 250; font-style: oblique 12deg;
+  line-height: 0.96; letter-spacing: -0.025em; text-wrap: balance; hyphens: manual;
 }
-.exhibit__lead { margin-top: 0.55em; max-width: 26em; font-size: var(--fs-subhead); font-weight: 300; font-style: oblique 12deg; line-height: 1.25; text-wrap: pretty; }
-.exhibit__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 18px; }
+.exhibit__subtitle { margin-top: 0.55em; max-width: 30em; font-size: var(--fs-caption); font-weight: 400; font-style: oblique 12deg; line-height: 1.3; text-wrap: pretty; }
+.exhibit__subtitle:empty { display: none; }
+.exhibit__lead { margin-top: 0.7em; max-width: 30em; font-size: var(--fs-body); font-weight: 300; line-height: 1.35; text-wrap: pretty; }
+.exhibit__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; }
 .exhibit__status { display: inline-flex; align-items: center; gap: 0.5em; font-size: var(--fs-caption); font-style: oblique 12deg; font-weight: 400; }
 /* «в разработке»: сигнальный огонь — мигает, как на испытаниях (останавливается паузой и reduced motion) */
 .exhibit__status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 0 rgb(255 79 0 / 0.5); animation: beacon 2.4s var(--e-release) infinite; }
 @keyframes beacon { 0% { box-shadow: 0 0 0 0 rgb(255 79 0 / 0.55); } 70%, 100% { box-shadow: 0 0 0 9px rgb(255 79 0 / 0); } }
 .exhibit__tags { display: flex; flex-wrap: wrap; gap: 6px 8px; }
-.exhibit__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 20px; }
+.exhibit__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 16px; }
 .exhibit__repos { display: flex; flex-wrap: wrap; gap: 10px; }
 .exhibit__repo {
   position: relative; display: inline-flex; align-items: center; gap: 0.45em; min-height: 44px; padding: 0 1.1em;
@@ -634,24 +696,25 @@ html:not(.js) .callouts:not(.is-live) {
 .exhibit__repo:active { transform: scale(0.97); }
 .exhibit__soon { font-size: var(--fs-caption); font-style: oblique 12deg; font-weight: 400; }
 .exhibit__temp { font-size: var(--fs-small); font-style: oblique 12deg; }
-/* шкала «пина»: сколько прокрутки осталось у кадра */
-.exhibit__rail { position: absolute; left: var(--margin); right: var(--margin); top: calc(var(--header-h) + 48svh + 12px); height: 2px; background: rgb(11 30 107 / 0.16); pointer-events: none; }
+/* прогресс проекта — тонкая полоса внутри плашки (вместо отдельной линии в небе): сколько прокрутки осталось у кадра */
+.exhibit__rail { position: relative; margin-top: 18px; height: 2px; background: rgb(11 30 107 / 0.16); pointer-events: none; overflow: hidden; }
 .exhibit__progress { position: absolute; inset: 0; background: var(--signal); transform-origin: 0 50%; transform: scaleX(var(--p, 0)); }
 
-/* запасные кадры: общий вид → разнесённый к середине пина; гаснут, когда сцена нарисовала модель */
+/* запасные кадры (С-ФС12, шкала витрины сцены): общий вид → разнесённый на пине 0,2…0,55 → кадр действия с 0,6 (если есть);
+   выбор — data-still на секции (src/client/showcase.ts → stillView; только из кадров, что есть в разметке).
+   Гаснут, когда сцена нарисовала модель (data-model-state='ready'); без сцены / при заморозке — остаются. */
 .exhibit__still {
   position: absolute; inset: 0; margin: auto; width: auto; height: auto; max-width: 100%; max-height: 100%;
   object-fit: contain; opacity: 0; transition: opacity 0.48s var(--e-enter);
 }
-.exhibit__still--hero { opacity: 1; }
-.exhibit.is-exploded .exhibit__still--hero:has(+ .exhibit__still--exploded) { opacity: 0; }
-.exhibit.is-exploded .exhibit__still--exploded { opacity: 1; }
+.exhibit:not([data-still]) .exhibit__still--hero,
+.exhibit[data-still='hero'] .exhibit__still--hero,
+.exhibit[data-still='exploded'] .exhibit__still--exploded,
+.exhibit[data-still='action'] .exhibit__still--action { opacity: 1; }
 .exhibit[data-model-state='ready'] .exhibit__still { opacity: 0; }
-.no-scene .exhibit[data-model-state='ready'] .exhibit__still--hero, .scene-frozen .exhibit[data-model-state='ready'] .exhibit__still--hero { opacity: 1; }
-.no-scene .exhibit.is-exploded[data-model-state='ready'] .exhibit__still--hero:has(+ .exhibit__still--exploded),
-.scene-frozen .exhibit.is-exploded[data-model-state='ready'] .exhibit__still--hero:has(+ .exhibit__still--exploded) { opacity: 0; }
-.no-scene .exhibit.is-exploded[data-model-state='ready'] .exhibit__still--exploded,
-.scene-frozen .exhibit.is-exploded[data-model-state='ready'] .exhibit__still--exploded { opacity: 1; }
+:is(.no-scene, .scene-frozen) .exhibit[data-model-state='ready']:is(:not([data-still]), [data-still='hero']) .exhibit__still--hero,
+:is(.no-scene, .scene-frozen) .exhibit[data-model-state='ready'][data-still='exploded'] .exhibit__still--exploded,
+:is(.no-scene, .scene-frozen) .exhibit[data-model-state='ready'][data-still='action'] .exhibit__still--action { opacity: 1; }
 /* движение кадра от прокрутки (не самодвижение): лёгкий доворот и наезд */
 html:not(.motion-reduced) .exhibit__still { transform: translateY(calc((0.5 - var(--p, 0)) * 5%)) rotate(calc((var(--p, 0) - 0.5) * -5deg)) scale(calc(0.93 + var(--p, 0) * 0.09)); }
 /* заглушка без модели и без рендеров: нейтральная рамка-«стапель» */
@@ -660,23 +723,35 @@ html:not(.motion-reduced) .exhibit__still { transform: translateY(calc((0.5 - va
   background: linear-gradient(rgb(11 30 107 / 0.25), rgb(11 30 107 / 0.25)) 50% 50% / 1px 36px no-repeat,
     linear-gradient(rgb(11 30 107 / 0.25), rgb(11 30 107 / 0.25)) 50% 50% / 36px 1px no-repeat, rgb(var(--plate) / 0.12);
 }
-html:not(.js) .exhibit { height: auto; }
+html:not(.js) .exhibit { height: auto; pointer-events: auto; }
+html:not(.js) .exhibit + .exhibit, html:not(.js) .showcase__list > .exhibit:first-child { margin-top: 0; }
 html:not(.js) .exhibit__frame { position: relative; height: auto; min-height: 100svh; }
 
-@media (min-width: 768px) {
+/* широкое окно (альбом): модель сбоку 45–55 % ширины, плашка ≤ 30 %; запрос = SHOWCASE_WIDE_QUERY */
+@media (min-width: 768px) and (orientation: landscape) {
+  .showcase {
+    --exhibit-h: var(--exhibit-h-wide, 180);
+    --exhibit-overlap: var(--exhibit-overlap-wide, 63);
+    --index-overlap: var(--showcase-index-overlap, 24);
+    /* ширина плашки витрины и её внутренние поля — от них считается кегль заголовка */
+    --ex-w: min(max(30vw, 360px), 600px);
+    --ex-in: min(var(--margin), 5vw);
+    --ex-end: 48px;
+  }
   .exhibit__frame { justify-content: center; }
   .exhibit__copy { padding-bottom: 0; }
-  .exhibit__stage { top: calc(var(--header-h) + 3svh); bottom: 6svh; height: auto; width: 56%; }
-  .exhibit--text-left .exhibit__stage { left: auto; right: 2vw; }
-  .exhibit--text-right .exhibit__stage { left: 2vw; right: auto; }
-  .exhibit__plate.plate--left, .exhibit__plate.plate--right { width: min(48vw, 720px); }
-  .exhibit__rail { top: auto; bottom: 4svh; width: 30vw; }
-  .exhibit--text-left .exhibit__rail { left: auto; right: var(--margin); }
-  .exhibit--text-right .exhibit__rail { left: var(--margin); right: auto; }
-  .exhibit--text-right .exhibit__progress { transform-origin: 100% 50%; }
+  .exhibit__stage { top: calc(var(--header-h) + 2svh); bottom: 4svh; height: auto; width: 54vw; }
+  .exhibit--text-left .exhibit__stage { left: auto; right: 3vw; }
+  .exhibit--text-right .exhibit__stage { left: 3vw; right: auto; }
+  .exhibit__plate.plate--left, .exhibit__plate.plate--right { width: var(--ex-w); }
+  .exhibit__plate.plate--left .plate__body { padding: 26px var(--ex-end) 26px var(--ex-in); }
+  .exhibit__plate.plate--right .plate__body { padding: 26px var(--ex-in) 26px var(--ex-end); }
+  .exhibit__title { font-size: clamp(1.75rem, calc((var(--ex-w) - var(--ex-in) - var(--ex-end)) / 7.6), 4rem); }
+  .exhibit__lead { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 }
 
-.showcase__index { padding-block: clamp(32px, 8vh, 96px) clamp(24px, 5vh, 56px); }
+.showcase__index { position: relative; padding-block: clamp(32px, 8vh, 96px) clamp(24px, 5vh, 56px); margin-top: calc(var(--index-overlap) * -1svh); }
+html:not(.js) .showcase__index { margin-top: 0; }
 .showcase__index-title { font-size: var(--fs-statement); font-weight: 250; font-style: oblique 12deg; line-height: 1.05; letter-spacing: -0.015em; margin-bottom: 0.4em; }
 .showcase__index-title a { text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; }
 .showcase__index-title a:hover { color: #16307f; }

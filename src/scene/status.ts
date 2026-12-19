@@ -36,6 +36,8 @@ export interface SceneStatus {
   quality: Quality | null;
   /** уровень снижения качества по fps (0 — без снижения) */
   qualityLevel: number;
+  /** R38: текущее качество — pixelRatio, доля разрешения неба, небо раз в N кадров, fps окна замера (передний план) */
+  q?: { dpr: number; sky: number; skyEvery: number; fps: number };
   /** состояние моделей витрины по slug */
   showcase: Record<string, string>;
   /** модель дрона: loading | ready | failed */
@@ -88,7 +90,7 @@ export class StatusBoard {
     this.render();
   }
 
-  patch(p: Partial<Pick<SceneStatus, 'mode' | 'quality' | 'qualityLevel' | 'drone'>>): void {
+  patch(p: Partial<Pick<SceneStatus, 'mode' | 'quality' | 'qualityLevel' | 'drone' | 'q'>>): void {
     Object.assign(this.s, p);
     this.render();
   }
@@ -144,7 +146,8 @@ export class StatusBoard {
     this.plate.textContent = [
       `сцена: ${s.status} · причина: ${s.reason}`,
       s.details ? `  ${s.details}` : '',
-      `режим ${s.mode ?? '—'} · качество ${s.quality ?? '—'} (снижение ${s.qualityLevel}) · дрон ${s.drone}`,
+      `режим ${s.mode ?? '—'} · качество ${s.quality ?? '—'} (уровень ${s.qualityLevel}) · дрон ${s.drone}`,
+      s.q ? `  dpr ${s.q.dpr} · небо ${s.q.sky}${s.q.skyEvery > 1 ? ' через кадр' : ''} · fps ${Number.isFinite(s.q.fps) ? s.q.fps : '—'} (передний план)` : '',
       sc ? `витрина:\n${sc}` : '',
       `последние события:\n${s.events.slice(-5).map((e) => `  ${(e.t / 1000).toFixed(1)} с ${e.status}/${e.reason} ${e.details}`).join('\n')}`,
       'D×3 — скрыть',

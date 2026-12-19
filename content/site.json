@@ -501,6 +501,10 @@
     "motionPause": {
       "ru": "Пауза анимации",
       "en": "Pause animation"
+    },
+    "motionResume": {
+      "ru": "Продолжить анимацию",
+      "en": "Resume animation"
     }
   },
   "credits": [

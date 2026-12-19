@@ -1,9 +1,13 @@
 /**
- * Подписи частей модели в витрине: тот же DOM-слой и тот же вид, что у выносок дрона
- * (класс .callout — полупрозрачная размытая бирка со скосом), линии и точки — SVG в ctx.layer.
- * Бирка стоит снаружи от модели со стороны своего якоря и мягко догоняет его (модель медленно вращается).
+ * Подписи частей модели в витрине (R34): тот же DOM-слой и вид, что у выносок дрона (класс .callout),
+ * линии и точки — SVG в ctx.layer. Раскладка — core/label-layout.ts: бирки снаружи экранного габарита
+ * модели, по её краям, без наложений друг на друга, на модель и на плашку текста; что не влезло —
+ * уменьшается, затем скрывается. Бирка плавно догоняет своё место; прежнее место держится, пока якорь рядом.
+ * Читаемость: 15 px, плотная подложка (ink на plate α 0,92 ≥ 12:1).
  */
 import type { Lang } from '../../content/schema.ts';
+import { attachPoint, layoutLabels, type LabelIn, type LabelSide } from '../core/label-layout.ts';
+import type { Rect } from '../core/rect.ts';
 import { clamp } from '../core/vec.ts';
 import type { PartAnchor } from '../webgl/showcase.ts';
 
@@ -21,6 +25,9 @@ interface Tag {
   h: number;
   init: boolean;
   label: PartAnchor['label'];
+  /** решение раскладки и якорь в момент решения */
+  place: { x: number; y: number; side: LabelSide; scale: number; ax: number; ay: number } | null;
+  scale: number;
 }
 
 export const labelText = (label: PartAnchor['label'], lang: Lang): string =>
@@ -49,7 +56,12 @@ export class PartLabels {
       el.className = 'callout scene-part';
       el.setAttribute('aria-hidden', 'true');
       el.dataset.part = a.id;
-      Object.assign(el.style, { position: 'absolute', left: '0', top: '0', width: 'max-content', maxWidth: '240px', minHeight: '0', opacity: '0', pointerEvents: 'none', willChange: 'transform, opacity' });
+      Object.assign(el.style, {
+        position: 'absolute', left: '0', top: '0', width: 'max-content', maxWidth: '260px', minHeight: '0', opacity: '0',
+        pointerEvents: 'none', willChange: 'transform, opacity', transformOrigin: '0 0',
+        fontSize: '15px', lineHeight: '1.2', padding: '6px 12px 7px 14px',
+        background: 'rgb(var(--plate, 245 248 255) / 0.92)', color: 'var(--ink, #0B1E6B)',
+      });
       const text = document.createElement('span');
       text.className = 'callout__label';
       text.textContent = labelText(a.label, lang);
@@ -71,7 +83,7 @@ export class PartLabels {
       dot.innerHTML = '<circle r="5.5" fill="rgb(var(--plate, 245 248 255))"/><circle r="4" fill="var(--ink, #0B1E6B)"/><circle r="2.6" fill="var(--signal, #FF4F00)"/>';
       dot.setAttribute('opacity', '0');
       this.svg.append(halo, path, dot);
-      return { el, text, path, halo, dot, x: 0, y: 0, w: 0, h: 0, init: false, label: a.label };
+      return { el, text, path, halo, dot, x: 0, y: 0, w: 0, h: 0, init: false, label: a.label, place: null, scale: 1 };
     });
     this.sets.set(slug, tags);
     return tags;
@@ -84,61 +96,81 @@ export class PartLabels {
       for (const t of tags) {
         t.text.textContent = labelText(t.label, lang);
         t.w = 0;
+        t.place = null;
       }
     }
   }
 
   /**
-   * Кадр: points — экранные точки якорей, center — центр модели, alpha[i] — видимость подписи i (0…1).
-   * Пустой alpha / все нули — подписи скрыты.
+   * Кадр: points — экранные точки якорей, model — экранный габарит модели, alpha[i] — видимость подписи i (0…1),
+   * obstacles — плашки и шапка (бирки на них не заходят).
    */
-  update(slug: string, anchors: PartAnchor[], points: Array<{ x: number; y: number; back: boolean }>, center: { x: number; y: number }, alpha: number[], vw: number, vh: number, dt: number): void {
+  update(slug: string, anchors: PartAnchor[], points: Array<{ x: number; y: number; back: boolean }>, model: Rect, alpha: number[], vw: number, vh: number, dt: number, obstacles: Rect[] = []): void {
     let tags = this.sets.get(slug);
     const any = alpha.some((a) => a > 0.002);
     if (!tags) {
       if (!any) return;
       tags = this.make(slug, anchors);
     }
-    const margin = Math.max(16, vw * 0.03);
+    const margin = Math.max(12, vw * 0.015);
     const k = 1 - Math.exp(-12 * dt);
+    // раскладка видимых подписей по приоритету (порядок якорей), прежнее место — пока якорь рядом
+    const live: number[] = [];
+    const items: LabelIn[] = [];
+    tags.forEach((t, i) => {
+      const p = points[i];
+      if (!p || (alpha[i] ?? 0) <= 0.002) return;
+      if (!t.w) {
+        t.w = t.el.offsetWidth || Math.max(90, t.text.textContent!.length * 8.4 + 26);
+        t.h = t.el.offsetHeight || 32;
+      }
+      const near = t.place && Math.hypot(p.x - t.place.ax, p.y - t.place.ay) < 120;
+      live.push(i);
+      items.push({ id: String(i), ax: p.x, ay: p.y, w: t.w, h: t.h, prev: near ? t.place : null });
+    });
+    const out = items.length ? layoutLabels(items, model, { w: vw, h: vh }, { margin, gap: 12, obstacles }) : [];
+    const byIdx = new Map(out.map((o, j) => [live[j]!, o]));
     tags.forEach((t, i) => {
       const a = clamp(alpha[i] ?? 0, 0, 1);
       const p = points[i];
-      if (!p || a <= 0.002) {
+      const o = byIdx.get(i);
+      if (!p || a <= 0.002 || !o || !o.visible) {
         t.el.style.opacity = '0';
         t.path.setAttribute('d', '');
         t.halo.setAttribute('d', '');
         t.dot.setAttribute('opacity', '0');
         t.init = false;
+        if (!o || !o.visible) t.place = null;
         return;
       }
-      if (!t.w) {
-        t.w = t.el.offsetWidth || 160;
-        t.h = t.el.offsetHeight || 40;
-      }
-      const side = p.x < center.x ? -1 : 1;
-      const up = p.y < center.y ? -1 : 1;
-      const gx = side < 0 ? p.x - 64 - t.w : p.x + 64;
-      const gy = p.y + up * 30 - t.h / 2;
-      const tx = clamp(gx, margin, vw - margin - t.w);
-      const ty = clamp(gy, 72, vh - margin - t.h);
+      if (!t.place || t.place.x !== o.x || t.place.y !== o.y) t.place = { x: o.x, y: o.y, side: o.side, scale: o.scale, ax: p.x, ay: p.y };
       if (!t.init) {
-        t.x = tx;
-        t.y = ty;
+        t.x = o.x;
+        t.y = o.y;
+        t.scale = o.scale;
         t.init = true;
       } else {
-        t.x += (tx - t.x) * k;
-        t.y += (ty - t.y) * k;
+        t.x += (o.x - t.x) * k;
+        t.y += (o.y - t.y) * k;
+        t.scale += (o.scale - t.scale) * k;
       }
-      const vis = a * (p.back ? 0.55 : 1);
-      const off = (1 - a) * 12 * -side;
+      const vis = a * (p.back ? 0.85 : 1);
+      // проявление: бирка выезжает от модели наружу на 12 px
+      const dir = o.side === 'left' ? -1 : o.side === 'right' ? 1 : 0;
+      const dirY = o.side === 'top' ? -1 : o.side === 'bottom' ? 1 : 0;
+      const offX = -(1 - a) * 12 * dir;
+      const offY = -(1 - a) * 12 * dirY;
       t.el.style.opacity = vis.toFixed(3);
-      t.el.style.transform = `translate3d(${(t.x + off).toFixed(1)}px, ${t.y.toFixed(1)}px, 0)`;
-      // линия: от якоря к полке бирки (низ, ближний край)
-      const shelfX = side < 0 ? t.x + t.w : t.x;
-      const shelfY = t.y + t.h;
-      const elbowX = shelfX - side * 18;
-      const d = `M${p.x.toFixed(1)},${p.y.toFixed(1)} L${elbowX.toFixed(1)},${shelfY.toFixed(1)} L${shelfX.toFixed(1)},${shelfY.toFixed(1)}`;
+      t.el.style.transform = `translate3d(${(t.x + offX).toFixed(1)}px, ${(t.y + offY).toFixed(1)}px, 0)${t.scale < 0.999 ? ` scale(${t.scale.toFixed(3)})` : ''}`;
+      // линия: от якоря к точке крепления бирки (у боковых — с изломом у «полки»)
+      const w = t.w * t.scale;
+      const h = t.h * t.scale;
+      const at = attachPoint(o.side, t.x, t.y, w, h);
+      let d: string;
+      if (dir !== 0) {
+        const elbowX = at.x - dir * 18;
+        d = `M${p.x.toFixed(1)},${p.y.toFixed(1)} L${elbowX.toFixed(1)},${at.y.toFixed(1)} L${at.x.toFixed(1)},${at.y.toFixed(1)}`;
+      } else d = `M${p.x.toFixed(1)},${p.y.toFixed(1)} L${at.x.toFixed(1)},${at.y.toFixed(1)}`;
       t.path.setAttribute('d', d);
       t.halo.setAttribute('d', d);
       t.path.setAttribute('opacity', vis.toFixed(3));
@@ -158,6 +190,7 @@ export class PartLabels {
       t.halo.setAttribute('d', '');
       t.dot.setAttribute('opacity', '0');
       t.init = false;
+      t.place = null;
     }
   }
 

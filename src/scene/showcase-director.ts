@@ -1,10 +1,15 @@
 /**
- * Режиссёр витрины: связывает секции страницы (ctx.showcase.items), модели (ShowcaseRig) и подписи
- * (PartLabels) в общем тике сцены. Геометрию треков меряет на resize, прогресс считает сам по прокрутке
+ * Режиссёр витрины: связывает секции страницы (ctx.showcase.items), модели (ShowcaseRig), подписи (PartLabels)
+ * и HUD (HudOverlay) в общем тике сцены. Геометрию треков меряет на resize, прогресс считает сам по прокрутке
  * (вход, пин и выход — одной шкалой u, см. core/showcase.ts), ленивую загрузку и выгрузку ведёт по активному проекту.
+ * Раунд 2: область модели — по плашке (R35, core/framing.ts), стыки проектов — дымка и разворот дрона (R33),
+ * «действие устройства» (R36, core/actions.ts), HUD-трекер (R34).
  */
 import type { ExhibitState, ShowcaseItem } from '../client/scene-contract.ts';
+import { ACTIONS, actionClock } from './core/actions.ts';
 import type { Eases } from './core/easing.ts';
+import { exhibitSpec, HEADER_PX } from './core/framing.ts';
+import { fromDom, type Rect } from './core/rect.ts';
 import {
   activeIndex,
   escortWeight,
@@ -13,29 +18,43 @@ import {
   pinWindow,
   planResidency,
   scrub,
+  showcaseJoints,
   showcaseState,
   type ShowcaseState,
   type TrackGeom,
 } from './core/showcase.ts';
+import { hazeAt, jointBlend } from './core/world.ts';
+import type { HudOverlay } from './overlay/hud.ts';
 import type { PartLabels } from './overlay/part-labels.ts';
-import type { ExhibitLoadState, ShowcaseRig } from './webgl/showcase.ts';
+import { SHOWCASE_FOV, type ExhibitLoadState, type ShowcaseRig } from './webgl/showcase.ts';
 
 export interface DirectorFrame {
   /** доля «витринного» неба 0…1 */
   mood: number;
   /** вес сопровождения дрона 0…1 */
   escort: number;
-  /** сторона модели активного проекта (1 — справа) */
-  side: -1 | 1;
+  /** сторона модели (1 — справа); на стыках — непрерывно от одной стороны к другой */
+  side: number;
+  /** колокол перехода между проектами 0…1 (крен и следы дрона сопровождения) */
+  transition: number;
+  /** дымка «прохода сквозь облачную гряду» 0…1 */
+  haze: number;
   /** экранная точка модели активного проекта (для взгляда камеры дрона) */
   focus: { x: number; y: number } | null;
+  /** экранные габариты видимых моделей (дрон их обходит) */
+  modelRects: Rect[];
+  /** полоса сверху для дрона сопровождения, px от верха окна (модели ниже) */
+  topReserve: number;
 }
 
 export interface DirectorDeps {
   items: ShowcaseItem[];
   rig: ShowcaseRig;
   labels: PartLabels | null;
+  hud?: HudOverlay | null;
   eases: Eases;
+  /** подпись «Модель временная» на текущем языке */
+  temporaryText?: () => string;
   /** состояние модели проекта → страница (ctx.report.exhibit) */
   report?: (slug: string, s: ExhibitState) => void;
   /** состояние → window.__scene */
@@ -45,22 +64,32 @@ export interface DirectorDeps {
 const toPage = (s: ExhibitLoadState): ExhibitState | null =>
   s === 'loading' ? 'loading' : s === 'ready' ? 'ready' : s === 'missing' || s === 'failed' ? 'failed' : null;
 
+const EMPTY: DirectorFrame = { mood: 0, escort: 0, side: 1, transition: 0, haze: 0, focus: null, modelRects: [], topReserve: 0 };
+
 export class ShowcaseDirector {
   private readonly d: DirectorDeps;
   private tracks: TrackGeom[] = [];
+  private joints: number[] = [];
   private readonly u: number[];
   private readonly lastPhase: string[];
+  private readonly act: number[];
+  private readonly titles: string[];
+  private readonly plates: Array<HTMLElement | null>;
   readonly states: ShowcaseState[];
 
   constructor(d: DirectorDeps) {
     this.d = d;
     this.u = d.items.map(() => NaN);
     this.lastPhase = d.items.map(() => '');
+    this.act = d.items.map(() => 0);
+    this.titles = d.items.map(() => '');
+    this.plates = d.items.map((it) => plateOf(it));
     this.states = d.items.map(() => ({ ...HIDDEN }));
     for (const it of d.items) {
       d.rig.register(it.slug, it.model?.url ?? null, it.model?.temporary ?? true);
       if (!it.model) this.onState(it.slug, 'missing', 'нет модели в project.json / assets — витрина на запасных кадрах');
     }
+    this.relabel();
   }
 
   /** Обработчик состояния загрузки от ShowcaseRig. */
@@ -71,10 +100,30 @@ export class ShowcaseDirector {
     if (s === 'idle') this.d.labels?.drop(slug);
   }
 
-  measure(scrollY: number): void {
+  /** Тексты ярлыков HUD (название проекта) — на старте и после смены языка. */
+  relabel(): void {
+    this.d.items.forEach((it, i) => {
+      let t = '';
+      try {
+        t = it.label?.() ?? '';
+      } catch {
+        t = '';
+      }
+      if (!t) t = it.el.querySelector('.exhibit__title')?.textContent ?? '';
+      t = t.replace(/\s+/g, ' ').trim();
+      if (t.length > 28) t = `${t.slice(0, 27).trimEnd()}…`;
+      this.titles[i] = t || it.slug;
+    });
+  }
+
+  measure(scrollY: number, vh = typeof innerHeight === 'number' ? innerHeight : 900): void {
     this.tracks = this.d.items.map((it) => {
       const r = it.el.getBoundingClientRect();
       return { top: r.top + scrollY, height: r.height };
+    });
+    this.joints = showcaseJoints(this.tracks, vh);
+    this.d.items.forEach((it, i) => {
+      if (!this.plates[i]) this.plates[i] = plateOf(it);
     });
   }
 
@@ -82,10 +131,15 @@ export class ShowcaseDirector {
     return this.tracks;
   }
 
+  /** Стыки проектов (scrollY) — для тестов и отладки. */
+  get jointsY(): readonly number[] {
+    return this.joints;
+  }
+
   frame(scrollY: number, vw: number, vh: number, dt: number, time: number, paused: boolean): DirectorFrame {
-    const { items, rig, labels, eases } = this.d;
+    const { items, rig, labels, eases, hud } = this.d;
     rig.beginFrame();
-    if (!items.length || this.tracks.length !== items.length) return { mood: 0, escort: 0, side: 1, focus: null };
+    if (!items.length || this.tracks.length !== items.length) return { ...EMPTY, modelRects: [] };
 
     // загрузка/выгрузка
     const act = activeIndex(scrollY, vh, this.tracks);
@@ -93,10 +147,24 @@ export class ShowcaseDirector {
     for (const i of plan.load) rig.ensure(items[i]!.slug);
     for (const i of plan.unload) rig.unload(items[i]!.slug);
 
+    const wide = vw >= 900;
+    const topReserve = wide ? Math.round(vh * 0.16) : 0;
+    const header: Rect = { left: 0, top: 0, right: vw, bottom: HEADER_PX };
+    const tmp = this.d.temporaryText?.() ?? '';
+
+    // сначала все замеры DOM (плашки и области), потом записи (подписи, HUD) — без чередования чтений и записей
+    const rects = items.map((it, i) => {
+      const g = this.tracks[i]!;
+      const target = (scrollY - (g.top - vh)) / (g.height + vh);
+      if (!(target > -0.05 && target < 1.05)) return null;
+      const plateEl = this.plates[i];
+      return { plate: plateEl ? fromDom(plateEl.getBoundingClientRect()) : null, stage: fromDom(it.stage.getBoundingClientRect()) };
+    });
+
     let mood = 0;
     let focus: DirectorFrame['focus'] = null;
     let focusW = 0;
-    let side: -1 | 1 = items[Math.max(0, act)]?.side ?? 1;
+    const modelRects: Rect[] = [];
     items.forEach((it, i) => {
       const g = this.tracks[i]!;
       const target = (scrollY - (g.top - vh)) / (g.height + vh);
@@ -110,16 +178,23 @@ export class ShowcaseDirector {
         const host = it.frame ?? it.el;
         host.dataset.showcasePhase = st.phase;
       }
+      // часы «действия»: вперёд, пока прокрутка за порогом; назад — быстрее
+      this.act[i] = actionClock(this.act[i]!, st.actionTrigger && st.visible, paused ? 0 : dt, ACTIONS[it.slug]?.duration);
+      if (paused && st.actionTrigger) this.act[i] = Math.max(this.act[i]!, 1);
       const ex = rig.get(it.slug);
       if (!st.visible || !ex) {
-        if (ex) rig.apply(it.slug, st, { left: 0, top: 0, width: 0, height: 0 }, vw, vh, eases, time, paused);
+        if (ex) rig.apply(it.slug, st, null, eases, time, paused, this.act[i]);
         labels?.hide(it.slug);
+        hud?.hide(it.slug);
         return;
       }
-      const r = it.stage.getBoundingClientRect();
-      rig.apply(it.slug, st, { left: r.left, top: r.top, width: r.width, height: r.height }, vw, vh, eases, time, paused);
+      const plate = rects[i]?.plate ?? null;
+      const stage = rects[i]?.stage ?? null;
+      const spec = exhibitSpec(vw, vh, SHOWCASE_FOV, { plate, stage, topReserve });
+      rig.apply(it.slug, st, spec, eases, time, paused, this.act[i]);
       if (ex.state !== 'ready') {
         labels?.hide(it.slug);
+        hud?.hide(it.slug);
         return;
       }
       mood = Math.max(mood, st.mood);
@@ -127,15 +202,55 @@ export class ShowcaseDirector {
       if (st.opacity > focusW) {
         focusW = st.opacity;
         focus = c;
-        side = it.side;
+      }
+      const rect = rig.screenRect(ex, vw, vh);
+      if (st.opacity > 0.2) modelRects.push(rect);
+      // HUD: уголки по габариту, ярлык, скан на раскрытии, орбита
+      if (hud) {
+        const label = ex.temporary && tmp ? `${this.titles[i]} · ${tmp}` : this.titles[i]!;
+        const hudOp = Math.max(0, (st.opacity - 0.35) / 0.65);
+        hud.update(it.slug, {
+          rect,
+          opacity: hudOp,
+          label,
+          scan: st.explodeOut > 0 && st.explodeOut < 1 && !st.labelsOut ? st.explodeOut : null,
+          orbit: st.orbit > 0.003 ? rig.orbitPoints(ex, vw, vh) : null,
+          orbitOpacity: st.orbit * st.opacity,
+        }, dt);
       }
       if (labels && ex.anchors.length) {
         const n = ex.anchors.length;
         const alpha = ex.anchors.map((_, k) => labelProgress(st.labels, st.labelsOut, k, n, eases) * st.opacity);
-        if (alpha.some((a) => a > 0.002)) labels.update(it.slug, ex.anchors, rig.anchorScreen(ex, vw, vh), c, alpha, vw, vh, dt);
-        else labels.hide(it.slug);
+        if (alpha.some((a) => a > 0.002)) {
+          const obstacles = [header];
+          if (plate) obstacles.push(plate);
+          labels.update(it.slug, ex.anchors, rig.anchorScreen(ex, vw, vh), rect, alpha, vw, vh, dt, obstacles);
+        } else labels.hide(it.slug);
       }
     });
-    return { mood, escort: escortWeight(scrollY, vh, this.tracks, eases.traverse), side, focus };
+    const sides = items.map((it) => it.side);
+    const jb = jointBlend(scrollY, vh, this.joints, sides, eases.traverse);
+    return {
+      mood,
+      escort: escortWeight(scrollY, vh, this.tracks, eases.traverse),
+      side: jb.side,
+      transition: jb.transition,
+      haze: hazeAt(scrollY, vh, this.joints),
+      focus,
+      modelRects,
+      topReserve,
+    };
   }
+
+  /** Часы действия проекта i (для тестов и отладки). */
+  actionOf(i: number): number {
+    return this.act[i] ?? 0;
+  }
+}
+
+/** Плашка текста проекта: item.copy (контракт v4) или .exhibit__copy / [data-plate] в кадре. */
+function plateOf(it: ShowcaseItem): HTMLElement | null {
+  if (it.copy) return it.copy;
+  const root = it.frame ?? it.el;
+  return root.querySelector<HTMLElement>('.exhibit__copy [data-plate]') ?? root.querySelector<HTMLElement>('[data-plate]') ?? root.querySelector<HTMLElement>('.exhibit__copy');
 }

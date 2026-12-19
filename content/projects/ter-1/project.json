@@ -3,6 +3,10 @@
     "ru": "ter-1 — отладочная плата на российском МК Миландр",
     "en": "ter-1, a development board on a Russian Milandr MCU"
   },
+  "shortTitle": {
+    "ru": "ter-1",
+    "en": "ter-1"
+  },
   "summary": {
     "ru": "Своя отладочная плата на российском микроконтроллере.",
     "en": "My own development board built around a Russian microcontroller."

@@ -24,7 +24,8 @@ export interface ProjectFile {
 export interface ProjectMedia {
   model: ProjectFile;
   temporary: boolean;
-  renders: { hero: ProjectFile; exploded: ProjectFile };
+  /** action — кадр «действия устройства» (С-ФС12); файла может не быть — сборка тогда его пропускает молча */
+  renders: { hero: ProjectFile; exploded: ProjectFile; action: ProjectFile };
 }
 
 export interface Project extends ProjectData {
@@ -55,6 +56,7 @@ export function resolveMedia(slug: string, m: ProjectModelData | undefined): Pro
     renders: {
       hero: resolveProjectFile(slug, m.renders?.hero ?? `${dir}render-hero.png`),
       exploded: resolveProjectFile(slug, m.renders?.exploded ?? `${dir}render-exploded.png`),
+      action: resolveProjectFile(slug, m.renders?.action ?? `${dir}render-action.png`),
     },
   };
 }
@@ -65,6 +67,28 @@ export function leadOf(p: Pick<ProjectData, 'lead' | 'summary'>, lang: 'ru' | 'e
   const s = p.summary[lang];
   const m = /^(.+?[.!?])(\s|$)/.exec(s);
   return (m ? m[1]! : s).trim();
+}
+
+/** Слова строки без регистра и знаков препинания (дефис и точка внутри слова остаются: ter-1, К1921ВГ015). */
+const words = (s: string) => s.toLowerCase().replace(/ё/g, 'е').split(/[\s,;:«»"()—–]+/).map((w) => w.replace(/^[.-]+|[.-]+$/g, '')).filter(Boolean);
+
+/**
+ * R35: короткое название — только части существующего названия, без новых слов.
+ * Возвращает слова shortTitle, которых нет в title того же языка (пусто — всё в порядке).
+ */
+export function foreignShortWords(title: string, short: string): string[] {
+  const have = new Set(words(title));
+  return words(short).filter((w) => !have.has(w));
+}
+
+/** Короткое название для витрины (или полное, если короткого нет). */
+export const shortTitleOf = (p: Pick<ProjectData, 'title' | 'shortTitle'>, lang: 'ru' | 'en') => (p.shortTitle ?? p.title)[lang];
+
+/** Подзаголовок витрины: полное название, если короткое от него отличается; иначе пусто. */
+export function titleSubOf(p: Pick<ProjectData, 'title' | 'shortTitle'>, lang: 'ru' | 'en'): string {
+  const short = shortTitleOf(p, lang).trim();
+  const full = p.title[lang].trim();
+  return short.toLowerCase() === full.toLowerCase() ? '' : full;
 }
 
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -89,6 +113,12 @@ export function loadProjects(entries: readonly ProjectEntry[]): Project[] {
     }
     try {
       const p = parseWith(projectSchema, data, file);
+      if (p.shortTitle) {
+        for (const lang of ['ru', 'en'] as const) {
+          const extra = foreignShortWords(p.title[lang], p.shortTitle[lang]);
+          if (extra.length) errors.push(`${file}: shortTitle.${lang} — только слова из title.${lang}, лишние: «${extra.join('», «')}»`);
+        }
+      }
       projects.push({ ...p, slug, primaryRepo: p.links.find((l) => l.kind === 'repo') ?? null, media: resolveMedia(slug, p.model) });
     } catch (e) {
       if (e instanceof ContentError) errors.push(...e.messages);

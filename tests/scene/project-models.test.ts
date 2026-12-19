@@ -6,10 +6,10 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Box3, Sphere } from 'three';
+import { Sphere } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
-import { ShowcaseRig } from '../../src/scene/webgl/showcase.ts';
+import { ShowcaseRig, visibleBox } from '../../src/scene/webgl/showcase.ts';
 
 const dir = join(import.meta.dirname, '../../assets/models/projects');
 const slugs = existsSync(dir) ? readdirSync(dir).filter((s) => existsSync(join(dir, s, 'model.glb'))) : [];
@@ -26,8 +26,8 @@ describe('модели проектов из assets', () => {
       expect(ex.parts.length).toBeGreaterThan(0);
       expect(ex.fitRadius).toBeGreaterThanOrEqual(1);
       expect(ex.fitRadius).toBeLessThan(4);
-      // собранная модель — радиус ≈ 1 после нормализации
-      const s = new Box3().setFromObject(ex.holder).getBoundingSphere(new Sphere());
+      // собранная модель — радиус ≈ 1 после нормализации (без узлов действия вне габарита — палец)
+      const s = visibleBox(ex.holder).getBoundingSphere(new Sphere());
       expect(s.radius).toBeGreaterThan(0.9);
       expect(s.radius).toBeLessThan(1.1);
       for (const a of ex.anchors) {

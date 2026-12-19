@@ -3,8 +3,8 @@
 // окружение — серая студия с софтбоксами (дают блики на металле и глянце), «небесная» затенённость (AO) по карте
 // сверху, мягкая контактная тень на прозрачном фоне. Разнесённый вид — по extras.explode деталей.
 //
-// Запуск: node scripts/model/render-studio.mjs [slug ...]   → assets/models/projects/<slug>/render-{hero,exploded}.png
-// ENV: SS=3 (суперсэмплинг; 2 — черновик), VIEWS=hero,exploded, OUT=папка (по умолчанию — папка модели), W=1600, H=1000
+// Запуск: node scripts/model/render-studio.mjs [slug ...]   → assets/models/projects/<slug>/render-{hero,exploded,action}.png
+// ENV: SS=3 (суперсэмплинг; 2 — черновик), VIEWS=hero,exploded,action (action — только у моделей с extras.actions), OUT=папка (по умолчанию — папка модели), W=1600, H=1000
 
 import * as THREE from 'three';
 import sharp from 'sharp';
@@ -30,32 +30,57 @@ const LIGHT = {
   shadowAlpha: 0.3,
 };
 
-async function loadScene(file, explodeK) {
+/**
+ * action = false: узлы с extras.action.hidden (палец) не рисуются; true — «момент действия» (R36): approach → узел в target,
+ * rotate → поворот на angle вокруг axis, press → сдвиг на depth; материалы с extras.glow горят с рекомендуемой интенсивностью.
+ */
+async function loadScene(file, explodeK, action = false) {
   const gltf = await loadGlb(file);
   const scene = gltf.scene;
   scene.traverse((o) => {
     const e = o.userData?.explode;
     if (Array.isArray(e) && explodeK) o.position.add(new THREE.Vector3(e[0], e[1], e[2]).multiplyScalar(explodeK));
+    const a = o.userData?.action;
+    if (!a) return;
+    if (!action && a.hidden) o.visible = false;
+    if (!action) return;
+    if (a.type === 'approach') o.position.fromArray(a.target);
+    else if (a.type === 'rotate') o.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...a.axis).normalize(), deg(a.angle)));
+    else if (a.type === 'press') o.position.addScaledVector(new THREE.Vector3(...a.axis).normalize(), a.depth);
   });
   scene.updateMatrixWorld(true);
   const rootExtras = scene.children[0]?.userData ?? {};
   const P = [];
   const N = [];
+  const UV = [];
+  const FX = []; // 1 — вершина не участвует в кадрировании (палец уходит за край кадра)
   const T = [];
   const M = [];
   const mats = [];
   const matIdx = new Map();
+  const visible = (o) => {
+    for (let a = o; a; a = a.parent) if (!a.visible) return false;
+    return true;
+  };
+  const fitExcluded = (o) => {
+    for (let a = o; a; a = a.parent) if (a.userData?.action?.fitExclude) return true;
+    return false;
+  };
   scene.traverse((o) => {
-    if (!o.isMesh) return;
+    if (!o.isMesh || !visible(o)) return;
     const mat = o.material;
     if (!matIdx.has(mat.name)) {
       matIdx.set(mat.name, mats.length);
-      mats.push({ name: mat.name, color: [mat.color.r, mat.color.g, mat.color.b], metal: mat.metalness, rough: mat.roughness, emissive: [mat.emissive.r, mat.emissive.g, mat.emissive.b] });
+      const glow = mat.userData?.glow;
+      const I = action && glow ? glow.intensity : mat.emissiveIntensity ?? 1;
+      mats.push({ name: mat.name, color: [mat.color.r, mat.color.g, mat.color.b], metal: mat.metalness, rough: mat.roughness, emissive: [mat.emissive.r * I, mat.emissive.g * I, mat.emissive.b * I], tex: action && mat.name === 'oled_screen_mat' ? oledSine : null });
     }
     const mi = matIdx.get(mat.name);
     const g = o.geometry;
     const pos = g.getAttribute('position');
     const nor = g.getAttribute('normal');
+    const uv = g.getAttribute('uv');
+    const fx = fitExcluded(o) ? 1 : 0;
     const nm = new THREE.Matrix3().getNormalMatrix(o.matrixWorld);
     const v = new THREE.Vector3();
     const base = P.length / 3;
@@ -64,6 +89,8 @@ async function loadScene(file, explodeK) {
       P.push(v.x, v.y, v.z);
       v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
       N.push(v.x, v.y, v.z);
+      UV.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
+      FX.push(fx);
     }
     const ix = g.index.array;
     for (let i = 0; i < ix.length; i += 3) {
@@ -71,7 +98,32 @@ async function loadScene(file, explodeK) {
       M.push(mi);
     }
   });
-  return { P: new Float32Array(P), N: new Float32Array(N), T: new Uint32Array(T), M: new Uint8Array(M), mats, rootExtras };
+  return { P: new Float32Array(P), N: new Float32Array(N), UV: new Float32Array(UV), FX: new Uint8Array(FX), T: new Uint32Array(T), M: new Uint8Array(M), mats, rootExtras };
+}
+
+/**
+ * «Кадр OLED 128×64» для запасного рендера: синусоида по пикселям + пунктир оси + полоска-шкала сверху (без текста).
+ * u → вправо, v = 1 — верх экрана (как UV модели). Возвращает яркость 0…1.
+ */
+function oledSine(u, v) {
+  const W = 128, H = 64;
+  const px = Math.min(W - 1, Math.max(0, Math.floor(u * W)));
+  const py = Math.min(H - 1, Math.max(0, Math.floor((1 - v) * H))); // 0 — верхняя строка
+  const top = 12; // зона графика: строки 12…61
+  const y = (x) => top + 25 - 20 * Math.sin(((x + 0.5) / W) * Math.PI * 4 + 0.6);
+  // кривая: вертикальный отрезок между соседними столбцами — без разрывов, толщина 2 px
+  const a = y(px), b = y(px + 1);
+  const lo = Math.min(a, b) - 1.0, hi = Math.max(a, b) + 0.2;
+  if (py >= lo && py <= hi) return 1;
+  // ось и рамка графика
+  if (py === top + 25 && px % 4 < 2) return 0.45;
+  if (px === 2 && py >= top && py < H - 2) return 0.55;
+  // полоска-шкала сверху (уровень сигнала) и маленькие блоки-индикаторы
+  if (py >= 2 && py <= 6) {
+    if (px >= 4 && px < 60) return px < 44 ? 0.9 : 0.25;
+    if (px >= 100 && px < 124 && (px - 100) % 6 < 4) return 0.8;
+  }
+  return 0;
 }
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -161,7 +213,7 @@ function shadowMap(WP, T, nv, d, SM, r0) {
 }
 
 function renderView(scene, view) {
-  const { P, N, T, M, mats } = scene;
+  const { P, N, T, M, mats, UV, FX } = scene;
   const W = OW * SS, H = OH * SS;
   const R = new THREE.Matrix4().makeRotationY(deg(view.yaw)).multiply(new THREE.Matrix4().makeRotationX(deg(view.pitch ?? 0)));
   const Rn = new THREE.Matrix3().setFromMatrix4(R);
@@ -199,6 +251,7 @@ function renderView(scene, view) {
   }
   let minX = Infinity, maxX = -Infinity, mnY = Infinity, mxY = -Infinity;
   for (let i = 0; i < nv; i++) {
+    if (FX[i]) continue;
     const sx = VX[i] / VZ[i], sy = VY[i] / VZ[i];
     if (sx < minX) minX = sx;
     if (sx > maxX) maxX = sx;
@@ -254,6 +307,7 @@ function renderView(scene, view) {
     const s = (k1 + k2 + k3) * nrm;
     return [base[0] + s, base[1] + s, base[2] + s * 1.02];
   }
+  let lastEmit = null; // свечение последнего сэмпла (для ореола)
   function shade(t, u, v) {
     const ia = T[t * 3], ib = T[t * 3 + 1], ic = T[t * 3 + 2];
     const a = 1 - u - v;
@@ -299,11 +353,14 @@ function renderView(scene, view) {
     const Rv = [2 * nv_ * n[0] - V[0], 2 * nv_ * n[1] - V[1], 2 * nv_ * n[2] - V[2]];
     const en = env(Rv, rough);
     const fr = Math.pow(1 - nv_, 5);
+    let ek = 1;
+    if (m.tex) ek = m.tex(a * UV[ia * 2] + u * UV[ib * 2] + v * UV[ic * 2], a * UV[ia * 2 + 1] + u * UV[ib * 2 + 1] + v * UV[ic * 2 + 1]);
     for (let c = 0; c < 3; c++) {
       const Fr = F0[c] + (Math.max(1 - rough, F0[c]) - F0[c]) * fr;
       out[c] += diff[c] * irr[c] * LIGHT.ambI * ao * (1 - Fr) + en[c] * Fr * LIGHT.envI * (0.4 + 0.6 * ao);
-      out[c] += m.emissive[c] * 1.6;
+      out[c] += m.emissive[c] * 1.6 * ek;
     }
+    lastEmit = (m.emissive[0] + m.emissive[1] + m.emissive[2]) * ek > 0.5 ? [m.emissive[0] * ek, m.emissive[1] * ek, m.emissive[2] * ek] : null;
     return out;
   }
 
@@ -333,15 +390,23 @@ function renderView(scene, view) {
     const fade = 1 - Math.min(1, Math.max(0, (Math.hypot(g[0], g[2]) - r0 * 0.55) / (r0 * 0.5)));
     return fade * clamp01((1 - sKey) * (view.keyShadow ?? 0.55) + contact * 0.75) * LIGHT.shadowAlpha;
   }
+  const glow = new Float32Array(OW * OH * 3);
+  let anyGlow = false;
   for (let y = 0; y < OH; y++) {
     for (let x = 0; x < OW; x++) {
       let r = 0, g = 0, b = 0, a = 0;
+      let gr = 0, gg = 0, gb = 0;
       for (let sy = 0; sy < SS; sy++)
         for (let sx = 0; sx < SS; sx++) {
           const k = (y * SS + sy) * W + (x * SS + sx);
           const t = triId[k];
           if (t < 0) continue;
           const c = shade(t, bA[k], bB[k]);
+          if (lastEmit) {
+            gr += lastEmit[0];
+            gg += lastEmit[1];
+            gb += lastEmit[2];
+          }
           r += srgb(aces(c[0] * LIGHT.exposure));
           g += srgb(aces(c[1] * LIGHT.exposure));
           b += srgb(aces(c[2] * LIGHT.exposure));
@@ -349,6 +414,12 @@ function renderView(scene, view) {
         }
       const al = a * inv;
       const o = (y * OW + x) * 4;
+      if (gr + gg + gb > 0) {
+        anyGlow = true;
+        glow[(y * OW + x) * 3] = gr * inv;
+        glow[(y * OW + x) * 3 + 1] = gg * inv;
+        glow[(y * OW + x) * 3 + 2] = gb * inv;
+      }
       let sa = 0;
       if (al < 1 && view.ground !== false) sa = groundShadow(x, y);
       const A = al + sa * (1 - al);
@@ -361,17 +432,63 @@ function renderView(scene, view) {
       }
     }
   }
+  if (anyGlow) addHalo(outBuf, glow, view.halo ?? 1);
   return outBuf;
+}
+
+/** Ореол вокруг светящихся материалов: трижды размытое поле свечения (два радиуса), добавляется поверх кадра. */
+function addHalo(outBuf, glow, k) {
+  const blur = (src, r) => {
+    let a = src;
+    for (let pass = 0; pass < 3; pass++) {
+      const h = new Float32Array(a.length);
+      for (let y = 0; y < OH; y++)
+        for (let c = 0; c < 3; c++) {
+          let acc = 0;
+          for (let x = -r; x < OW + r; x++) {
+            if (x + r < OW) acc += a[(y * OW + x + r) * 3 + c];
+            if (x - r - 1 >= 0) acc -= a[(y * OW + x - r - 1) * 3 + c];
+            if (x >= 0 && x < OW) h[(y * OW + x) * 3 + c] = acc / (2 * r + 1);
+          }
+        }
+      const vv = new Float32Array(a.length);
+      for (let x = 0; x < OW; x++)
+        for (let c = 0; c < 3; c++) {
+          let acc = 0;
+          for (let y = -r; y < OH + r; y++) {
+            if (y + r < OH) acc += h[((y + r) * OW + x) * 3 + c];
+            if (y - r - 1 >= 0) acc -= h[((y - r - 1) * OW + x) * 3 + c];
+            if (y >= 0 && y < OH) vv[(y * OW + x) * 3 + c] = acc / (2 * r + 1);
+          }
+        }
+      a = vv;
+    }
+    return a;
+  };
+  const near = blur(glow, Math.round(OW / 220));
+  const far = blur(glow, Math.round(OW / 70));
+  for (let i = 0; i < OW * OH; i++) {
+    const o = i * 4;
+    const A = outBuf[o + 3] / 255;
+    const G = [0, 1, 2].map((c) => clamp01((near[i * 3 + c] * 0.9 + far[i * 3 + c] * 1.3) * k));
+    const gm = Math.max(G[0], G[1], G[2]);
+    if (gm < 1 / 512) continue;
+    const A2 = clamp01(A + gm * (1 - A));
+    for (let c = 0; c < 3; c++) outBuf[o + c] = Math.round(clamp01(((outBuf[o + c] / 255) * A + G[c]) / A2) * 255);
+    outBuf[o + 3] = Math.round(A2 * 255);
+  }
 }
 
 export const DEFAULT_VIEWS = {
   hero: { yaw: -32, elev: 32, explode: 0, fill: 0.78 },
   exploded: { yaw: -32, elev: 40, explode: 1, fill: 0.84, keyShadow: 0.3 },
+  // момент «действия устройства» (R36): камера как у hero, узлы в положении действия, свечение включено
+  action: { yaw: -32, elev: 32, explode: 0, fill: 0.78, action: true },
 };
 
 async function main() {
   const slugs = process.argv.slice(2).length ? process.argv.slice(2) : readdirSync(ROOT).filter((d) => existsSync(resolve(ROOT, d, 'model.glb')));
-  const want = (process.env.VIEWS ?? 'hero,exploded').split(',');
+  const want = (process.env.VIEWS ?? 'hero,exploded,action').split(',');
   for (const slug of slugs) {
     const file = resolve(ROOT, slug, 'model.glb');
     for (const name of want) {
@@ -381,9 +498,10 @@ async function main() {
       // подсказка модели: { yaw, elev } для обоих кадров и/или { hero: {...}, exploded: {...} }
       const view = { ...DEFAULT_VIEWS[name] };
       if (hint.yaw !== undefined) view.yaw = hint.yaw;
-      if (hint.elev !== undefined) view.elev = name === 'hero' ? hint.elev : hint.elev + 8;
+      if (hint.elev !== undefined) view.elev = name === 'exploded' ? hint.elev + 8 : hint.elev;
       Object.assign(view, hint[name] ?? {});
-      const scene = name === 'hero' ? probe : await loadScene(file, view.explode);
+      if (name === 'action' && !probe.rootExtras.actions) continue; // у модели нет действия
+      const scene = name === 'hero' ? probe : await loadScene(file, view.explode, !!view.action);
       const buf = renderView(scene, view);
       const out = resolve(process.env.OUT ?? resolve(ROOT, slug), `render-${name}.png`);
       await sharp(buf, { raw: { width: OW, height: OH, channels: 4 } }).png({ compressionLevel: 9 }).toFile(out);

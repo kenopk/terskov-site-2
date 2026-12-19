@@ -21,25 +21,31 @@ export interface PinWindow {
   pe: number;
 }
 
-/** Хореография витрины. Доли — от отрезка закрепления (q) или от входа/выхода. */
+/**
+ * Хореография витрины (раунд 2: R23, R33–R36). Доли — от отрезка закрепления (q) или от входа/выхода.
+ * Порядок: вход из дымки → разнесённый вид с подписями → сборка → «действие устройства» → уход в дымку.
+ * Вход следующей модели и уход предыдущей перекрываются на стыке (общая высота окна): пустого неба нет.
+ */
 export const SHOWCASE = {
-  /** вход (кадр выезжает снизу): модель прилетает из глубины и проявляется */
-  enter: { opacity: [0.2, 0.7], scaleFrom: 0.78, depthFrom: 3.2, ease: 'enter' as const },
+  /** вход (кадр выезжает снизу): модель выходит из дымки — из глубины, проявляется во второй половине входа */
+  enter: { opacity: [0.36, 0.78], scaleFrom: 0.86, depthFrom: 2.6, ease: 'enter' as const },
   /** разлёт частей (q): наружу — traverse, сборка — тоже traverse в обратную сторону */
-  explode: { out: [0.08, 0.4], collapse: [0.66, 0.92], ease: 'traverse' as const, stagger: 0.45 },
+  explode: { out: [0.04, 0.3], collapse: [0.46, 0.66], ease: 'traverse' as const, stagger: 0.45 },
   /** подписи частей (q): появление по одной (gust), уход вместе (exit) */
-  labels: { in: [0.34, 0.52], out: [0.6, 0.68], stagger: 0.55 },
-  /** кольцо-«орбита» под моделью (q) */
-  ring: { in: [0.28, 0.5], out: [0.62, 0.8] },
-  /** выход (кадр уезжает вверх): модель поднимается, уходит в глубину и гаснет */
-  exit: { opacity: [0.3, 0.85], rise: 0.22, depthTo: 2.4, ease: 'exit' as const },
-  /** поворот (градусы) по ключевым точкам: u=0, ps, q=0.4, q=0.66, pe, u=1 — медленнее всего на подписях */
-  yaw: [-78, -30, 6, 22, 64, 112],
+  labels: { in: [0.16, 0.34], out: [0.44, 0.5], stagger: 0.55 },
+  /** HUD: пунктирная орбита-эллипс (q) */
+  orbit: { in: [0.12, 0.3], out: [0.5, 0.68] },
+  /** «действие устройства»: порог запуска (q); проигрывание — по времени (core/actions.ts) */
+  action: { at: 0.6 },
+  /** выход (кадр уезжает вверх): модель уходит в дымку — вглубь и вверх, гаснет в первой половине выхода */
+  exit: { opacity: [0.12, 0.56], rise: 0.08, depthTo: 2.2, ease: 'exit' as const },
+  /** поворот (градусы) по ключевым точкам: u=0, ps, q=0.3, q=0.6, pe, u=1 — медленнее всего на подписях */
+  yaw: [-70, -26, 4, 20, 40, 76],
   /** наклон к зрителю (градусы): платы смотрятся сверху; в разнесённом виде сильнее — видно слои.
    *  extras.view.elev модели сдвигает всю кривую (значение в ps = elev) */
-  pitch: [14, 24, 32, 32, 24, 14],
+  pitch: [14, 24, 32, 30, 24, 16],
   /** небо в витрине: затемнение 0…1 и размытие (тексели цели неба) при полной видимости модели */
-  sky: { dim: 0.32, blur: 1.6 },
+  sky: { dim: 0.26, blur: 1.6 },
   /** сглаживание скраба (1/с) — поверх сглаживания Lenis; при скачке > 0,35 — сразу */
   scrubLambda: 9,
   scrubSnap: 0.35,
@@ -47,7 +53,7 @@ export const SHOWCASE = {
   minPin: 0.12,
 };
 
-export type ShowcasePhase = 'hidden' | 'enter' | 'turn' | 'explode' | 'labels' | 'collapse' | 'exit';
+export type ShowcasePhase = 'hidden' | 'enter' | 'turn' | 'explode' | 'labels' | 'collapse' | 'action' | 'exit';
 
 export interface ShowcaseState {
   visible: boolean;
@@ -62,17 +68,22 @@ export interface ShowcaseState {
   pitchDeg: number;
   /** разлёт 0…1 (до ступенчатого распределения по частям) */
   explode: number;
+  /** разлёт наружу 0…1 (для сканирующей линии HUD: проходит один раз на раскрытии) */
+  explodeOut: number;
   /** подписи 0…1 (до распределения по подписям); labelsOut — идёт уход */
   labels: number;
   labelsOut: boolean;
-  ring: number;
+  /** пунктирная орбита HUD 0…1 */
+  orbit: number;
+  /** прокрутка за порогом «действия» — часы действия идут вперёд */
+  actionTrigger: boolean;
   /** доля «витринного» неба 0…1 */
   mood: number;
 }
 
 export const HIDDEN: ShowcaseState = {
   visible: false, phase: 'hidden', opacity: 0, scale: 1, depth: 0, rise: 0, yawDeg: 0, pitchDeg: 0,
-  explode: 0, labels: 0, labelsOut: false, ring: 0, mood: 0,
+  explode: 0, explodeOut: 0, labels: 0, labelsOut: false, orbit: 0, actionTrigger: false, mood: 0,
 };
 
 /** Прогресс по окну видимости (может выходить за [0; 1] — тогда кадр не виден). */
@@ -134,7 +145,7 @@ export function showcaseState(u: number, w: PinWindow, eases: Pick<Eases, 'enter
   const S = SHOWCASE;
   const { ps, pe } = w;
   const q = clamp((u - ps) / (pe - ps), 0, 1);
-  const keys = [0, ps, ps + 0.4 * (pe - ps), ps + 0.66 * (pe - ps), pe, 1];
+  const keys = [0, ps, ps + 0.3 * (pe - ps), ps + 0.6 * (pe - ps), pe, 1];
   const yaw = monotone(keys, S.yaw)(u);
   const pitch = monotone(keys, S.pitch)(u);
 
@@ -166,7 +177,8 @@ export function showcaseState(u: number, w: PinWindow, eases: Pick<Eases, 'enter
   const labelsOut = lout > 0;
   const labels = u <= ps || u >= pe ? 0 : labelsOut ? 1 - lout : lin;
 
-  const ring = u <= ps || u >= pe ? 0 : eases.enter(seg(q, S.ring.in[0]!, S.ring.in[1]!)) * (1 - eases.exit(seg(q, S.ring.out[0]!, S.ring.out[1]!)));
+  const orbit = u <= ps || u >= pe ? 0 : eases.enter(seg(q, S.orbit.in[0]!, S.orbit.in[1]!)) * (1 - eases.exit(seg(q, S.orbit.out[0]!, S.orbit.out[1]!)));
+  const actionTrigger = u >= ps + S.action.at * (pe - ps);
 
   let phase: ShowcasePhase;
   if (u < ps) phase = 'enter';
@@ -174,6 +186,7 @@ export function showcaseState(u: number, w: PinWindow, eases: Pick<Eases, 'enter
   else if (labels > 0.01 && !labelsOut) phase = 'labels';
   else if (back > 0 && explode > 0.001) phase = 'collapse';
   else if (out > 0 && explode > 0.001) phase = 'explode';
+  else if (actionTrigger) phase = 'action';
   else phase = 'turn';
 
   return {
@@ -186,9 +199,11 @@ export function showcaseState(u: number, w: PinWindow, eases: Pick<Eases, 'enter
     yawDeg: yaw,
     pitchDeg: pitch,
     explode,
+    explodeOut: u <= ps || u >= pe ? 0 : out,
     labels,
     labelsOut,
-    ring,
+    orbit,
+    actionTrigger,
     mood: clamp(opacity, 0, 1),
   };
 }
@@ -253,15 +268,32 @@ export function escortWeight(scrollY: number, vh: number, tracks: readonly Track
   return ease(inW) * (1 - ease(outW));
 }
 
-/** Запасной кадр без 3D (reduced motion, нет WebGL, нет модели): какой рендер показать. */
+/** Запасной кадр без 3D (reduced motion, нет WebGL, нет модели): какой рендер показать (разнесённый — q 0,2…0,55). */
 export function staticView(u: number, w: PinWindow): 'hero' | 'exploded' {
   if (!(u > 0 && u < 1)) return 'hero';
   const q = (u - w.ps) / (w.pe - w.ps);
-  return q >= 0.3 && q <= 0.78 ? 'exploded' : 'hero';
+  return q >= 0.2 && q <= 0.55 ? 'exploded' : 'hero';
 }
 
 /** Плавный скраб: догоняет цель с экспоненциальным сглаживанием; большой скачок (якорь) — сразу. */
 export function scrub(current: number, target: number, dt: number, lambda = SHOWCASE.scrubLambda, snap = SHOWCASE.scrubSnap): number {
   if (!Number.isFinite(current) || Math.abs(target - current) > snap) return target;
   return target + (current - target) * Math.exp(-lambda * dt);
+}
+
+/**
+ * Стыки соседних проектов (scrollY): середина общей высоты окна, где уходящая модель гаснет, а входящая
+ * проявляется, — центр прохода сквозь облачную гряду (core/world.ts → hazeAt) и разворота дрона сопровождения.
+ */
+export function showcaseJoints(tracks: readonly TrackGeom[], vh: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 1 < tracks.length; i++) {
+    const a = tracks[i]!;
+    const b = tracks[i + 1]!;
+    // уход a: [a.top + a.height − vh; a.top + a.height]; вход b: [b.top − vh; b.top] — середина общего отрезка
+    const lo = Math.max(a.top + a.height - vh, b.top - vh);
+    const hi = Math.min(a.top + a.height, b.top);
+    out.push(hi >= lo ? (lo + hi) / 2 : (a.top + a.height + b.top - vh) / 2);
+  }
+  return out;
 }

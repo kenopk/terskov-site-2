@@ -24,11 +24,15 @@ export const UI_KEYS = [
   'contactsList', 'factAnchorAria', 'backToTop', 'copyright', 'email', 'langChanged', 'creditsIntro', 'creditsModelText',
   // витрина проектов и управление движением (R29–R31)
   'repo', 'motionEnable', 'motionPause',
+  // раунд 1 (QA B10): подпись кнопки паузы, когда анимация стоит
+  'motionResume',
 ] as const;
 export type UiKey = (typeof UI_KEYS)[number];
 
 export const SUMMARY_MAX = 160;
 export const LEAD_MAX = 90;
+/** Короткое название для витрины (R35): 1–2 строки крупным шрифтом */
+export const SHORT_TITLE_MAX = 32;
 
 const text = z.string().trim().min(1);
 export const localized = z.strictObject({ ru: text, en: text });
@@ -67,10 +71,14 @@ export const projectModelSchema = z.strictObject({
   src: projectFile(MODEL_EXT, 'файл модели .glb или .gltf'),
   /** Временная модель (подпись «Модель временная»); false — настоящая от владельца */
   temporary: z.boolean(),
-  /** Запасные кадры без WebGL / при reduced motion; по умолчанию render-hero.png и render-exploded.png рядом с моделью */
+  /**
+   * Запасные кадры без WebGL / при reduced motion; по умолчанию render-hero.png, render-exploded.png и
+   * (С-ФС12, необязательный кадр «действия устройства») render-action.png рядом с моделью
+   */
   renders: z.strictObject({
     hero: projectFile(RENDER_EXT, 'картинка .png, .webp или .jpg'),
     exploded: projectFile(RENDER_EXT, 'картинка .png, .webp или .jpg'),
+    action: projectFile(RENDER_EXT, 'картинка .png, .webp или .jpg').optional(),
   }).optional(),
 });
 
@@ -82,6 +90,11 @@ export const linkSchema = z.strictObject({
 
 export const projectSchema = z.strictObject({
   title: localized,
+  /**
+   * Короткое название для витрины главной (R35, необязательно): только слова из title того же языка
+   * (проверяет loadProjects), до 32 символов. Полное title — подзаголовком мелко.
+   */
+  shortTitle: z.strictObject({ ru: text.max(SHORT_TITLE_MAX), en: text.max(SHORT_TITLE_MAX) }).optional(),
   summary: localizedSummary,
   year: z.int().min(2000).max(2100).nullable(),
   status: z.enum(STATUSES),

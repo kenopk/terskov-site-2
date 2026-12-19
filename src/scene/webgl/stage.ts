@@ -38,6 +38,8 @@ export interface OverlayPass {
 }
 
 const X = new Vector3(1, 0, 0);
+const Y = new Vector3(0, 1, 0);
+const Z = new Vector3(0, 0, 1);
 
 export class Stage {
   readonly renderer: WebGLRenderer;
@@ -115,7 +117,14 @@ export class Stage {
     try {
       this.renderer.compile(this.scene, this.camera);
       for (const p of this.overlays) this.renderer.compile(p.scene, p.camera);
-      if (this.skyEnabled) this.sky.render(this.renderer);
+      if (this.skyEnabled) {
+        this.sky.render(this.renderer);
+        // дымка: скомпилировать программу заранее (иначе — перекомпиляция посреди прокрутки)
+        const h = this.sky.haze;
+        this.sky.haze = 1;
+        this.sky.renderHaze(this.renderer, this.width / this.height);
+        this.sky.haze = h;
+      }
       if (this.lastSky) this.updateEnv(this.lastSky, 0, true);
     } catch (e) {
       this.fail(String(e));
@@ -183,9 +192,16 @@ export class Stage {
     this.scene.environment = rt.texture;
   }
 
-  /** Базис лучей неба из ориентации камеры (наклон вверх, горизонт ниже центра). */
-  updateSkyBasis(extraPitchDeg = 0): void {
-    const q = this.camera.quaternion.clone().multiply(new Quaternion().setFromAxisAngle(X, ((SKY_GEOMETRY.pitchUpDeg + extraPitchDeg) * Math.PI) / 180));
+  /**
+   * Базис лучей неба из ориентации камеры (наклон вверх, горизонт ниже центра) + «мир» (R33):
+   * разворот взгляда yawDeg (минус — к солнцу) и крен rollDeg на виражах.
+   */
+  updateSkyBasis(extraPitchDeg = 0, yawDeg = 0, rollDeg = 0): void {
+    // yawDeg: минус — взгляд к солнцу (влево); поворот вокруг +Y на +θ уводит взгляд влево, отсюда знак
+    const world = new Quaternion().setFromAxisAngle(Y, (-yawDeg * Math.PI) / 180);
+    const q = world.multiply(this.camera.quaternion.clone())
+      .multiply(new Quaternion().setFromAxisAngle(Z, (rollDeg * Math.PI) / 180))
+      .multiply(new Quaternion().setFromAxisAngle(X, ((SKY_GEOMETRY.pitchUpDeg + extraPitchDeg) * Math.PI) / 180));
     const right = new Vector3(1, 0, 0).applyQuaternion(q);
     const up = new Vector3(0, 1, 0).applyQuaternion(q);
     const fwd = new Vector3(0, 0, -1).applyQuaternion(q);
@@ -207,6 +223,7 @@ export class Stage {
         this.renderer.clearDepth();
         this.renderer.render(p.scene, p.camera);
       }
+      if (this.skyEnabled) this.sky.renderHaze(this.renderer, this.width / this.height);
     } catch (e) {
       this.fail(String(e));
     }

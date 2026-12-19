@@ -104,6 +104,8 @@ uniform vec3 uUp;
 uniform vec3 uFwd;
 uniform vec2 uTan;
 uniform vec2 uFlow;
+// высота над облаками (R33): 1 — как в hero, меньше — ближе к кромке облаков (масштаб глубины плиты)
+uniform float uAlt;
 
 in vec2 vNdc;
 out vec4 fragColor;
@@ -150,17 +152,19 @@ void main() {
     vec2 s2 = uSunDir.xz / max(length(uSunDir.xz), 1e-6);
     float edge = mix(0.62, 0.4, uCover);
     {
-      float t2 = DECK / ne;
+      float t2 = DECK * uAlt / ne;
       float n2 = fbm((rd.xz * t2 - uFlow * 0.8) * 0.3 + vec2(17.3, -8.1), 3);
       float deckA = smoothstep(0.38, 0.62, n2) * exp(-t2 * FOG_K * 1.5);
       col = mix(col, mix(uCloudDeep, uCloudShade, smoothstep(0.45, 0.75, n2)), deckA * 0.85);
     }
-    float tEnter = SLAB_TOP / ne;
+    float slabTop = SLAB_TOP * uAlt;
+    float slabBottom = SLAB_BOTTOM * uAlt;
+    float tEnter = slabTop / ne;
     if (tEnter < T_MAX) {
       // облака — карта высот; марш без случайного сдвига, мягкая граница, закон Бугера
-      float tExit = min(SLAB_BOTTOM / ne, T_MAX * 1.2);
+      float tExit = min(slabBottom / ne, T_MAX * 1.2);
       float dt = (tExit - tEnter) / float(STEPS);
-      float thick = SLAB_BOTTOM - SLAB_TOP;
+      float thick = slabBottom - slabTop;
       float acc = 0.0;
       vec3 sum = vec3(0.0);
       float t = tEnter + dt * 0.5;
@@ -171,7 +175,7 @@ void main() {
         vec2 w = q + 0.3 * vec2(noise(q * 0.4 + vec2(7.1, 0.0)), noise(q * 0.4 + vec2(0.0, 3.7)));
         float h = fbm(w, oct);
         float hh = pow(clamp(((h - edge) / (1.0 - edge)) * 1.9, 0.0, 1.0), 0.6);
-        float diff = -SLAB_BOTTOM + hh * thick - rd.y * t;
+        float diff = -slabBottom + hh * thick - rd.y * t;
         float dens = smoothstep(-SOFT, SOFT, diff) * smoothstep(0.05, 0.3, hh);
         if (dens > 0.01) {
           float hs = fbm(w + s2 * 0.35, 2);
@@ -266,5 +270,37 @@ void main() {
     c = mix(c, deep, uDim * (0.55 + 0.45 * v));
   }
   fragColor = vec4(c, 1.0);
+}
+`;
+
+/**
+ * Дымка «прохода сквозь облачную гряду» между проектами витрины (R33): полноэкранный слой поверх всего
+ * (неба, дрона, моделей), полупрозрачный, с клочьями из того же шума, бегущими навстречу. uHaze 0…1.
+ * Цвет — sRGB (вывод без преобразований, как у неба).
+ */
+export const HAZE_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uNoise;
+uniform float uHaze;
+uniform float uT;
+uniform vec3 uColor;
+uniform vec3 uShade;
+uniform float uAspect;
+in vec2 vNdc;
+out vec4 fragColor;
+float n2(vec2 p) { return texture(uNoise, p).r; }
+void main() {
+  vec2 uv = vNdc * 0.5 + 0.5;
+  vec2 p = vec2(uv.x * uAspect, uv.y);
+  // клочья: два слоя шума (крупный и мелкий), бегут вниз — навстречу камере, с разной скоростью (параллакс)
+  float a = n2(p * 0.22 + vec2(0.0, uT * 0.09));
+  float b = n2(p * 0.55 + vec2(uT * 0.012, uT * 0.2));
+  float w = 0.55 * a + 0.45 * b;
+  // гуще у краёв (камера внутри облака, центр чуть прозрачнее)
+  float edge = smoothstep(0.15, 1.25, length(vNdc * vec2(1.0, 0.85)));
+  float alpha = clamp(uHaze * (0.62 + 0.75 * (w - 0.5) + 0.25 * edge), 0.0, 0.94);
+  if (alpha < 0.003) discard;
+  vec3 col = mix(uColor, uShade, clamp(0.35 + (0.5 - w) * 0.9, 0.0, 1.0) * 0.45);
+  fragColor = vec4(col, alpha);
 }
 `;

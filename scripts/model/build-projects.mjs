@@ -36,16 +36,25 @@ function bboxOf(geoms) {
 }
 
 export function assemble(model) {
-  const all = model.parts.flatMap((p) => p.items.map((i) => i.geom));
+  // нормировка — по деталям «в кадре» (bounds !== false): палец действия её не меняет
+  const all = model.parts.filter((p) => p.opt.bounds !== false).flatMap((p) => p.items.map((i) => i.geom));
   const gb = bboxOf(all);
   const C = gb.getCenter(new THREE.Vector3());
   const size = gb.getSize(new THREE.Vector3());
   const D = Math.max(size.x, size.y, size.z);
   const s = 1 / D;
+  const byName = new Map(model.parts.map((p) => [p.name, p]));
+  const pivotOf = (p) => (p.opt.pivot ? new THREE.Vector3(...p.opt.pivot) : bboxOf(p.items.map((i) => i.geom)).getCenter(new THREE.Vector3()));
+  const sc = (v) => v.map((x) => r6(x * s));
   const groups = new Map();
+  const nodes = new Map();
+  const actions = [];
   let tris = 0;
   for (const p of model.parts) {
-    const pc = bboxOf(p.items.map((i) => i.geom)).getCenter(new THREE.Vector3());
+    const pc = pivotOf(p);
+    const parent = p.opt.parent ? byName.get(p.opt.parent) : null;
+    if (p.opt.parent && !parent) throw new Error(`${p.name}: нет детали-родителя ${p.opt.parent}`);
+    const origin = parent ? pivotOf(parent) : C; // начало системы родителя (мм)
     const byMat = new Map();
     for (const it of p.items) {
       const g = it.geom.clone();
@@ -66,16 +75,39 @@ export function assemble(model) {
         translation: [(a.pos[0] - pc.x) * s, (a.pos[1] - pc.y) * s, (a.pos[2] - pc.z) * s].map(r6),
         extras: { label: a.label, follows: p.name },
       }));
+    const extras = { layer: p.layer, ...p.extra };
+    if (p.explode) {
+      // у вложенной детали разлёт задан относительно родителя (родитель едет сам), но в осях корня
+      const e = parent && parent.explode ? p.explode.map((v, k) => v - parent.explode[k]) : p.explode;
+      extras.explode = sc(e);
+      extras.order = p.order;
+    }
+    const a = p.opt.action;
+    if (a) {
+      if (a.type === 'approach') {
+        const t = [(a.target[0] - origin.x) * s, (a.target[1] - origin.y) * s, (a.target[2] - origin.z) * s].map(r6);
+        const rest = [(pc.x - origin.x) * s, (pc.y - origin.y) * s, (pc.z - origin.z) * s].map(r6);
+        extras.action = { type: 'approach', target: t, from: rest, ...(a.hidden ? { hidden: true, fitExclude: true } : {}), ...(a.note ? { note: a.note } : {}) };
+      } else if (a.type === 'rotate') {
+        extras.action = { type: 'rotate', axis: a.axis, angle: a.angle, ...(a.note ? { note: a.note } : {}) };
+      } else if (a.type === 'press') {
+        extras.action = { type: 'press', axis: a.axis ?? [0, -1, 0], depth: r6(a.depth * s), depthMm: a.depth, ...(a.note ? { note: a.note } : {}) };
+      } else throw new Error(`${p.name}: неизвестное действие ${a.type}`);
+      actions.push({ node: p.name, type: a.type });
+    }
     const node = {
       name: p.name,
-      translation: [(pc.x - C.x) * s, (pc.y - C.y) * s, (pc.z - C.z) * s].map(r6),
-      extras: { layer: p.layer, explode: p.explode.map((v) => r6(v * s)), order: p.order, ...p.extra },
+      translation: [(pc.x - origin.x) * s, (pc.y - origin.y) * s, (pc.z - origin.z) * s].map(r6),
+      extras,
       mesh,
       children: anchors,
     };
+    nodes.set(p.name, node);
+    if (parent) continue;
     if (!groups.has(p.layer)) groups.set(p.layer, []);
     groups.get(p.layer).push(node);
   }
+  for (const p of model.parts) if (p.opt.parent) nodes.get(p.opt.parent).children.push(nodes.get(p.name));
   for (const a of model.anchors) if (!model.parts.some((p) => p.name === a.follows)) throw new Error(`${a.name}: нет детали ${a.follows}`);
   const layerNodes = LAYERS.filter((l) => groups.has(l)).map((l) => ({ name: `layer_${l}`, extras: { layer: l }, children: groups.get(l) }));
   const root = {
@@ -91,6 +123,7 @@ export function assemble(model) {
       layers: LAYERS.filter((l) => groups.has(l)),
       explodeNote: 'extras.explode у детали — смещение в координатах корня (ед. модели) в полностью разнесённом виде; order — очередь разлёта (0 — не двигается)',
       ...(model.view ? { view: model.view } : {}),
+      ...(actions.length ? { actions, ...(model.demo ? { demo: model.demo } : {}) } : {}),
     },
     children: layerNodes,
   };

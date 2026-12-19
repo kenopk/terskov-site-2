@@ -52,3 +52,12 @@ describe('прелоадер: лог по реальным событиям', ()
     expect(text().at(-1)).toBe('ready');
   });
 });
+
+describe('лог: подстановки без значения (QA B12)', () => {
+  it('«ok, {kb} KB» без размера — без пустого «,  KB»', async () => {
+    const { fill } = await import('../src/client/preloader.ts');
+    expect(fill('load: drone model ........ ok, {kb} KB', {})).toBe('load: drone model ........ ok');
+    expect(fill('load: drone model ........ ok, {kb} KB', { kb: 1680 })).toBe('load: drone model ........ ok, 1680 KB');
+    expect(fill('{pct} % · {kb} KB', { pct: 50, kb: '' })).toBe('50 % ·');
+  });
+});

@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { leadOf, loadProjects, resolveMedia } from '../src/content/projects.ts';
 import { ContentError } from '../src/content/validate.ts';
 import { assembleContent } from '../src/content/content.ts';
-import { enterProgress, pinProgress } from '../src/client/showcase.ts';
+import { enterProgress, pinProgress, stillView } from '../src/client/showcase.ts';
+import { closeupButtonBottom, CLOSEUP_BTN_BOTTOM } from '../src/client/drone-ui.ts';
 import { resolveMotion } from '../src/client/motion-prefs.ts';
 import { splitList, splitPair } from '../src/shared/text.ts';
 import { glbToEmbeddedGltf, previewModelPath } from '../scripts/lib/gltf.ts';
@@ -37,8 +38,20 @@ describe('project.json → model', () => {
       renders: {
         hero: { file: 'assets/models/projects/ter-1/render-hero.png', path: 'assets/models/projects/ter-1/render-hero.png' },
         exploded: { file: 'assets/models/projects/ter-1/render-exploded.png', path: 'assets/models/projects/ter-1/render-exploded.png' },
+        action: { file: 'assets/models/projects/ter-1/render-action.png', path: 'assets/models/projects/ter-1/render-action.png' },
       },
     });
+  });
+
+  it('С-ФС11: «Вернуть» опускается, только если габарит дрона задевает кнопку', () => {
+    const btn = { left: 1700, width: 140, height: 44 };
+    // дрон выше полосы 112 px — кнопка на месте
+    expect(closeupButtonBottom({ left: 100, top: 100, width: 1700, height: 700 }, btn, 953)).toBe(CLOSEUP_BTN_BOTTOM);
+    // дрон левее кнопки — на месте
+    expect(closeupButtonBottom({ left: 100, top: 300, width: 1400, height: 640 }, btn, 953)).toBe(CLOSEUP_BTN_BOTTOM);
+    // дрон спускается к кнопке — она уходит ниже, но не ниже 8 px от края
+    expect(closeupButtonBottom({ left: 100, top: 200, width: 1700, height: 690 }, btn, 953)).toBe(11);
+    expect(closeupButtonBottom({ left: 100, top: 200, width: 1700, height: 740 }, btn, 953)).toBe(8);
   });
 
   it('файл в папке проекта → на сайте assets/projects/<slug>/; свои рендеры', () => {
@@ -81,6 +94,15 @@ describe('прогресс секции-витрины', () => {
     expect(pinProgress(-400, 1800, 1000)).toBe(0.5);
     expect(pinProgress(-800, 1800, 1000)).toBe(1);
     expect(pinProgress(-2000, 1800, 1000)).toBe(1);
+  });
+  it('С-ФС12: запасные кадры по шкале сцены — разнесённый 0,2…0,55, действие с 0,6, иначе общий вид', () => {
+    const all = { exploded: true, action: true };
+    expect([0, 0.19, 0.2, 0.4, 0.549, 0.55, 0.59, 0.6, 1].map((p) => stillView(p, all)))
+      .toEqual(['hero', 'hero', 'exploded', 'exploded', 'exploded', 'hero', 'hero', 'action', 'action']);
+    // нет кадра действия — после сборки общий вид; нет разнесённого — всё время общий вид
+    expect(stillView(0.8, { exploded: true, action: false })).toBe('hero');
+    expect(stillView(0.3, { exploded: false, action: false })).toBe('hero');
+    expect(stillView(0.3, { exploded: false, action: true })).toBe('hero');
   });
   it('вход снизу 0…1', () => {
     expect(enterProgress(1000, 1000)).toBe(0);

@@ -4,7 +4,8 @@
  *    временные модели 3D-дизайнер кладёт параллельно; витрина тогда покажет запасной кадр/заглушку);
  *  - копирует файлы из папки проекта (content/projects/<slug>/…) в assets/projects/<slug>/;
  *  - в превью-сборке переводит модель в встроенный glTF JSON (*.gltf.json) — артефакт не отдаёт .glb;
- *  - рендеры render-hero/render-exploded (PNG) → WebP 1200 px (кэш .generated/exhibits) с размерами — без CLS.
+ *  - рендеры render-hero/render-exploded/render-action (PNG) → WebP 1200 px (кэш .generated/exhibits) с размерами — без CLS;
+ *    render-action необязателен (кадр «действия устройства», есть не у всех моделей) — без предупреждения.
  */
 import { cpSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -25,7 +26,7 @@ export interface MediaOptions {
 
 const RENDER_WIDTH = 1200;
 
-async function still(o: MediaOptions, slug: string, kind: 'hero' | 'exploded', f: ProjectFile): Promise<ImageRef | undefined> {
+async function still(o: MediaOptions, slug: string, kind: 'hero' | 'exploded' | 'action', f: ProjectFile): Promise<ImageRef | undefined> {
   const src = join(o.root, f.file);
   if (!existsSync(src)) return undefined;
   if (!o.outDir) {
@@ -72,9 +73,10 @@ export async function projectMedia(content: Content, o: MediaOptions): Promise<R
     const m = model(o, p.media.model);
     const hero = await still(o, p.slug, 'hero', p.media.renders.hero);
     const exploded = await still(o, p.slug, 'exploded', p.media.renders.exploded);
+    const action = await still(o, p.slug, 'action', p.media.renders.action);
     if (!m) warn(`! ${where} — нет файла ${p.media.model.file}; витрина покажет ${hero ? 'запасной кадр' : 'нейтральную заглушку'} (положите модель и пересоберите)`);
     else if (!hero) warn(`! content/projects/${p.slug}/project.json: поле model.renders.hero — нет файла ${p.media.renders.hero.file}; без WebGL будет нейтральная заглушка`);
-    out[p.slug] = { model: m, temporary: p.media.temporary, hero, exploded };
+    out[p.slug] = { model: m, temporary: p.media.temporary, hero, exploded, action };
   }
   return out;
 }

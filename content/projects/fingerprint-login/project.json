@@ -3,6 +3,10 @@
     "ru": "Вход по отпечатку пальца",
     "en": "Fingerprint login"
   },
+  "shortTitle": {
+    "ru": "Вход по отпечатку",
+    "en": "Fingerprint login"
+  },
   "summary": {
     "ru": "Код на C для модуля отпечатков пальцев, подключённого к ESP32 по UART.",
     "en": "C code for a fingerprint module connected to an ESP32 over UART."

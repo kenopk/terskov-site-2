@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PerspectiveCamera, Scene, Vector2, Vector3 } from 'three';
+import { Box3, PerspectiveCamera, Scene, Vector2, Vector3 } from 'three';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import droneConfig from '../../content/drone.config.json';
 import type { CalloutsMode, DroneState, SceneApi, SceneContext, SceneEvents } from '../../src/client/scene-contract.ts';
@@ -193,28 +193,71 @@ describe('контроллер сцены (без WebGL)', () => {
     expect(Math.abs(sp.y - 600)).toBeLessThan(12);
   });
 
-  for (const [vw, vh] of [[1440, 900], [1280, 720], [1024, 768], [1920, 1080], [2560, 1080]] as const) {
-    it(`${vw}×${vh}: дрон не заходит на блок имени ни в одной фазе подлёта, крупного плана и отхода`, async () => {
+  // R32: крупный план по габариту модели — целиком в кадре, под шапкой, над полосой кнопки «Вернуть»,
+  // и крупно: по высоте 60–70 % окна или (широкий дрон) по ширине почти всё окно. Имя страница гасит на крупном плане.
+  for (const [vw, vh] of [[1920, 953], [1440, 900], [1280, 720], [834, 1194], [390, 844], [2560, 1080]] as const) {
+    it(`${vw}×${vh}: крупный план — дрон целиком в кадре, крупно, кнопочная полоса свободна, габарит уходит странице`, async () => {
       setView(vw, vh);
-      const { run, stage } = await boot();
-      const name = { left: W * 0.0556 - 16, top: H * 0.1067 - 16, right: W * 0.5695 + 16, bottom: H * 0.4578 + 16 };
-      let hits = 0;
-      let first = '';
-      run(15, (t) => {
-        if (!stage.drone.root.visible) return;
-        const p = stage.drone.root.position;
-        const c = stage.project(p, { x: 0, y: 0 });
-        const depth = 5 - p.z;
-        const ppu = H / (2 * Math.tan((35 * Math.PI) / 360) * depth);
-        const box = { left: c.x - 0.5 * ppu, right: c.x + 0.5 * ppu, top: c.y - 0.16 * ppu, bottom: c.y + 0.16 * ppu };
-        if (box.left < name.right && box.right > name.left && box.top < name.bottom && box.bottom > name.top) {
-          hits++;
-          first ||= `t ${t.toFixed(2)} box ${JSON.stringify(box)}`;
+      const env = await boot();
+      const rects: Array<{ left: number; top: number; width: number; height: number } | null> = [];
+      env.ctx.report.modelRect = (_t, r) => rects.push(r);
+      const { run, stage, log, api } = env;
+      // узкий экран — автоматического крупного плана нет: дождаться покоя и нажать «Рассмотреть ближе»
+      run(9);
+      if (!log.events.includes('close_up')) {
+        for (let i = 0; i < 30 && log.states.at(-1) !== 'rest'; i++) run(0.5);
+        api.closeUp();
+        run(3);
+      }
+      expect(log.events).toContain('close_up');
+      // габарит модели в осях корня
+      const root = stage.drone.root;
+      const p0 = root.position.clone();
+      const q0 = root.quaternion.clone();
+      root.position.set(0, 0, 0);
+      root.quaternion.identity();
+      root.updateMatrixWorld(true);
+      const lb = new Box3().setFromObject(stage.drone.holder);
+      root.position.copy(p0);
+      root.quaternion.copy(q0);
+      root.updateMatrixWorld(true);
+      const corners: Vector3[] = [];
+      for (const x of [lb.min.x, lb.max.x]) for (const y of [lb.min.y, lb.max.y]) for (const z of [lb.min.z, lb.max.z]) corners.push(new Vector3(x, y, z));
+      let worst = { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity };
+      let maxH = 0;
+      let maxW = 0;
+      run(1.2, () => {
+        if (!log.states.includes('closeup') || log.states.at(-1) !== 'closeup') return;
+        let l = Infinity;
+        let t = Infinity;
+        let r = -Infinity;
+        let b = -Infinity;
+        for (const c of corners) {
+          const sp = stage.project(c.clone().applyMatrix4(root.matrixWorld), { x: 0, y: 0 });
+          l = Math.min(l, sp.x);
+          r = Math.max(r, sp.x);
+          t = Math.min(t, sp.y);
+          b = Math.max(b, sp.y);
         }
+        worst = { l: Math.min(worst.l, l), t: Math.min(worst.t, t), r: Math.max(worst.r, r), b: Math.max(worst.b, b) };
+        maxH = Math.max(maxH, b - t);
+        maxW = Math.max(maxW, r - l);
       });
       setView(1440, 900);
-      expect(first).toBe('');
-      expect(hits).toBe(0);
+      // целиком в кадре: под шапкой (72), над полосой кнопки (112 снизу), поля по бокам
+      expect(worst.l).toBeGreaterThanOrEqual(0);
+      expect(worst.r).toBeLessThanOrEqual(vw);
+      expect(worst.t).toBeGreaterThanOrEqual(72 - vh * 0.01);
+      expect(worst.b).toBeLessThanOrEqual(vh - 112 + vh * 0.01);
+      // крупно: упёрлись в высоту 65 % или в ширину области
+      const byH = maxH / vh;
+      const byW = maxW / (vw * 0.92);
+      expect(Math.max(byH / 0.65, byW)).toBeGreaterThan(0.85);
+      expect(byH).toBeLessThanOrEqual(0.7);
+      // странице — прямоугольник модели (для кнопки «Вернуть»)
+      const last = rects.filter(Boolean).at(-1)!;
+      expect(last).toBeTruthy();
+      expect(last.top + last.height).toBeLessThanOrEqual(vh - 112 + vh * 0.015);
     });
   }
 
@@ -233,6 +276,32 @@ describe('контроллер сцены (без WebGL)', () => {
     // станция fact70 — справа
     const sp = stage.project(stage.drone.root.position, { x: 0, y: 0 });
     expect(sp.x).toBeGreaterThan(W * 0.65);
+  });
+
+  it('дрон не уходит под плашку текста (п. 7): поза прокрутки сдвигается к ближайшему свободному месту', async () => {
+    setView(1440, 900);
+    const env = await boot();
+    const { run, emit, stage, setScroll, log } = env;
+    run(9);
+    setScroll(H);
+    emit('abort', { reason: 'wheel' });
+    run(2);
+    expect(log.states.at(-1)).toBe('rest');
+    const sp0 = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    // плашка ровно там, где стоит дрон у «70 %»
+    const plate = document.createElement('div');
+    const pr = { left: sp0.x - 260, top: sp0.y - 160, right: sp0.x + 200, bottom: sp0.y + 160 };
+    plate.getBoundingClientRect = () => rect(pr.left, pr.top, pr.right - pr.left, pr.bottom - pr.top);
+    env.ctx.layout.plates = [plate];
+    emit('resize', { width: W, height: H });
+    run(3);
+    const c = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    const depth = 5 - stage.drone.root.position.z;
+    const ppu = H / (2 * Math.tan((35 * Math.PI) / 360) * depth);
+    const box = { left: c.x - 0.5 * ppu, right: c.x + 0.5 * ppu, top: c.y - 0.12 * ppu, bottom: c.y + 0.12 * ppu };
+    const hit = box.left < pr.right && box.right > pr.left && box.top < pr.bottom && box.bottom > pr.top;
+    expect(hit).toBe(false);
+    expect(log.states.at(-1)).toBe('rest');
   });
 
   it('кнопка «Рассмотреть ближе» повторяет крупный план, «Вернуть» прерывает', async () => {

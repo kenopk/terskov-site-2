@@ -1,47 +1,56 @@
 /**
  * Витрина проектов в той же WebGL-сцене (один рендерер, один цикл кадров): своя сцена и камера,
  * студийный свет (ключевой, контровой, заполняющий + окружение RoomEnvironment), модели проектов
- * с разнесённым видом. Рисуется проходом поверх неба и дрона (Stage.overlays).
+ * с разнесённым видом и «действием устройства». Рисуется проходом поверх неба и дрона (Stage.overlays).
  *
  * Модель проекта (docs/scene/showcase.md, раздел «Модель»):
  *  - узлы с extras.explode = [dx, dy, dz] — части; смещение в разнесённом виде в координатах КОРНЯ модели
- *    (единицы модели; так пишет scripts 3D-дизайнера); extras.order — очередь разлёта (меньше — раньше, 0 — стоит).
+ *    (единицы модели); extras.order — очередь разлёта (меньше — раньше, 0 — стоит).
  *    Нет ни одного — разлёт автоматический: дочерние узлы корня раздвигаются от центра и по высоте;
  *  - узлы anchor_* — точки подписей; extras.label = { ru, en } (или строка), extras.order — порядок появления,
  *    extras.follows = имя части — подпись едет вместе с этой частью (иначе — с ближайшей частью-предком);
- *  - у корня: extras.temporary — «модель временная», extras.view = { yaw, elev } — лучший ракурс (градусы).
+ *  - у корня: extras.temporary — «модель временная», extras.view = { yaw, elev } — лучший ракурс (градусы);
+ *  - «действие» (R36, core/actions.ts; договор — docs/3d/projects.md): у узла extras.action — approach {target, hidden,
+ *    fitExclude}, rotate {axis, angle}, press {axis, depth}; свечение — материалы по имени (sensor_glow, lock_led, led_glow,
+ *    oled_screen_mat) с extras.glow = {color, intensity}. fitExclude/hidden — узел не входит в габарит и кадрирование.
+ *
+ * Кадрирование (R35): расстояние до модели — по экранной проекции её габарита (core/framing.ts): собранная модель
+ * занимает до 55 % ширины окна в области между краем окна и плашкой, разнесённая — с запасом под подписи.
  */
 import {
   Box3,
+  BufferAttribute,
+  type BufferGeometry,
+  CanvasTexture,
   Color,
-  Matrix3,
-  Matrix4,
   DirectionalLight,
-  DoubleSide,
   Group,
   type Material,
+  Matrix3,
+  Matrix4,
   Mesh,
   type MeshStandardMaterial,
   type Object3D,
   PerspectiveCamera,
   PMREMGenerator,
-  RingGeometry,
+  Quaternion,
   Scene,
-  ShaderMaterial,
   Sphere,
+  SRGBColorSpace,
   Vector3,
   type WebGLRenderer,
   type WebGLRenderTarget,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { ACTIONS, approachVisible, keysAt, sineSample, type ActionTrack } from '../core/actions.ts';
 import type { Eases } from '../core/easing.ts';
+import { boxCorners, fitDistance, rotateYXZ, type FitSpec } from '../core/framing.ts';
+import { boundsOf, type Rect } from '../core/rect.ts';
 import { partProgress, ranks, SHOWCASE, type ShowcaseState } from '../core/showcase.ts';
-import { DEG } from '../core/vec.ts';
+import { DEG, type V3 } from '../core/vec.ts';
 import { loadModel, ModelLoadError } from './load-model.ts';
 
 export const SHOWCASE_FOV = 28;
-/** доля меньшей стороны области stage, которую занимает разнесённая модель */
-const FIT = 0.9;
 
 export type ExhibitLoadState = 'idle' | 'loading' | 'ready' | 'missing' | 'failed';
 
@@ -64,6 +73,22 @@ export interface PartAnchor {
   id: string;
 }
 
+interface ActionBind {
+  track: ActionTrack;
+  nodes: Object3D[];
+  /** узел — часть разнесённого вида (позицию каждый кадр ставит разлёт; действие добавляет смещение) */
+  isPart: boolean[];
+  base: Vector3[];
+  /** approach: target − покой; press: ось × ход — в системе родителя узла */
+  off: Vector3[];
+  hidden: boolean[];
+  baseQ: Quaternion[];
+  axis: Vector3[];
+  angle: number[];
+  mats: Array<{ m: MeshStandardMaterial; intensity: number; base: number }>;
+  screen: { ctx: CanvasRenderingContext2D; tex: CanvasTexture; w: number; h: number; color: string } | null;
+}
+
 export interface Exhibit {
   slug: string;
   url: string | null;
@@ -79,37 +104,23 @@ export interface Exhibit {
   anchors: PartAnchor[];
   /** радиус описанной сферы в разнесённом виде (в единицах после нормализации) */
   fitRadius: number;
+  /** габарит собранной и разнесённой модели в осях опоры (после нормализации) */
+  boxA: [V3, V3];
+  boxE: [V3, V3];
   /** поправка ракурса из extras.view (градусы) */
   yawOffset: number;
   pitchOffset: number;
   materials: Material[];
   opacity: number;
-  ring: Mesh<RingGeometry, ShaderMaterial>;
+  actions: ActionBind[];
+  /** кэш кадрирования: ключ — размеры области и окна */
+  fit: { key: string; dA: number; dE: number; offA: [number, number]; offE: [number, number] } | null;
 }
 
-const RING_VERT = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vPos;
-void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-`;
-// Кольцо-«орбита»: прорисовывается дугой (uSweep), с рисками по кругу; цвет — сигнальный.
-const RING_FRAG = /* glsl */ `
-uniform vec3 uColor;
-uniform float uOpacity;
-uniform float uSweep;
-uniform float uSpin;
-varying vec3 vPos;
-void main() {
-  float a = atan(vPos.y, vPos.x) / 6.2831853 + 0.5;
-  float arc = step(fract(a - uSpin), uSweep);
-  float r = length(vPos.xy);
-  float ticks = step(0.82, fract(a * 72.0)) * step(1.03, r);
-  float body = step(r, 1.012);
-  float alpha = uOpacity * arc * max(body * 0.9, ticks * 0.55);
-  if (alpha < 0.003) discard;
-  gl_FragColor = vec4(uColor, alpha);
-}
-`;
+/** Образцы ракурса для кадрирования: поворот модели в пине меняется, рамка не должна «дышать». */
+const FIT_SAMPLES: Array<[number, number]> = [
+  [24, -26], [28, -10], [32, 4], [31, 12], [30, 20], [27, 30], [24, 40],
+];
 
 export class ShowcaseRig {
   readonly scene = new Scene();
@@ -150,25 +161,17 @@ export class ShowcaseRig {
   register(slug: string, url: string | null, temporary: boolean): Exhibit {
     let ex = this.exhibits.get(slug);
     if (ex) return ex;
-    const ringMat = new ShaderMaterial({
-      vertexShader: RING_VERT,
-      fragmentShader: RING_FRAG,
-      uniforms: { uColor: { value: this.signal.clone() }, uOpacity: { value: 0 }, uSweep: { value: 0 }, uSpin: { value: 0 } },
-      transparent: true,
-      depthWrite: false,
-      side: DoubleSide,
-      toneMapped: false,
-    });
-    const ring = new Mesh(new RingGeometry(0.985, 1.05, 160, 1), ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.renderOrder = 5;
-    ring.visible = false;
     const pivot = new Group();
     const holder = new Group();
-    pivot.add(holder, ring);
+    pivot.add(holder);
     pivot.visible = false;
+    pivot.rotation.order = 'YXZ';
     this.scene.add(pivot);
-    ex = { slug, url, temporary, state: url ? 'idle' : 'missing', pivot, holder, parts: [], nParts: 0, anchors: [], fitRadius: 1, yawOffset: 0, pitchOffset: 0, materials: [], opacity: 0, ring };
+    ex = {
+      slug, url, temporary, state: url ? 'idle' : 'missing', pivot, holder, parts: [], nParts: 0, anchors: [], fitRadius: 1,
+      boxA: [[-1, -1, -1], [1, 1, 1]], boxE: [[-1, -1, -1], [1, 1, 1]], yawOffset: 0, pitchOffset: 0, materials: [], opacity: 0,
+      actions: [], fit: null,
+    };
     this.exhibits.set(slug, ex);
     if (!url) this.onState(slug, 'missing', ex);
     return ex;
@@ -204,18 +207,30 @@ export class ShowcaseRig {
     const ex = this.exhibits.get(slug);
     if (!ex || (ex.state !== 'ready' && ex.state !== 'loading')) return;
     disposeTree(ex.holder);
+    for (const a of ex.actions) a.screen?.tex.dispose();
     ex.holder.clear();
     ex.parts = [];
     ex.anchors = [];
     ex.materials = [];
+    ex.actions = [];
+    ex.fit = null;
     ex.pivot.visible = false;
     ex.state = 'idle';
     this.onState(slug, 'idle', ex);
   }
 
-  /** Встроить загруженную модель: центр, радиус 1, части, якоря, радиус разнесённого вида. */
+  /** Встроить загруженную модель: центр, радиус 1, части, якоря, действие, габариты для кадрирования. */
   install(ex: Exhibit, model: Object3D): void {
-    const box = new Box3().setFromObject(model);
+    // узлы действия вне габарита (палец: fitExclude / hidden) — не раздувают нормировку и кадрирование
+    const excluded: Object3D[] = [];
+    model.traverse((o) => {
+      const act = (o.userData as { action?: { fitExclude?: unknown; hidden?: unknown } }).action;
+      if (act && (act.fitExclude === true || act.hidden === true)) excluded.push(o);
+    });
+    for (const o of excluded) o.visible = false;
+    model.updateMatrixWorld(true);
+    let box = visibleBox(model);
+    if (box.isEmpty()) box = new Box3().setFromObject(model);
     const sphere = box.getBoundingSphere(new Sphere());
     const r = sphere.radius > 1e-6 ? sphere.radius : 1;
     model.position.sub(sphere.center);
@@ -230,7 +245,7 @@ export class ShowcaseRig {
     if (typeof extras.temporary === 'boolean') ex.temporary = extras.temporary || ex.temporary;
     ex.yawOffset = typeof extras.view?.yaw === 'number' ? extras.view.yaw - SHOWCASE.yaw[1]! : 0;
     ex.pitchOffset = typeof extras.view?.elev === 'number' ? extras.view.elev - SHOWCASE.pitch[1]! : 0;
-    // смещения extras.explode заданы в координатах корня → в систему родителя каждого узла
+    // смещения extras.* заданы в координатах корня → в систему родителя каждого узла
     top.updateMatrixWorld(true);
     const rootW = top.matrixWorld.clone();
     const toParent = (node: Object3D, v: Vector3) => {
@@ -271,31 +286,120 @@ export class ShowcaseRig {
     ex.anchors = anchors;
 
     // материалы (для проявления) и цвет акцента
+    const prep = (mat: Material) => {
+      if (mat.name === 'accent') (mat as MeshStandardMaterial).color?.copy(this.signal);
+      mat.userData.baseOpacity = mat.opacity;
+      // всегда в прозрачном проходе (с записью глубины): проявление без перекомпиляции шейдеров на лету
+      mat.transparent = true;
+      mat.depthWrite = true;
+    };
+    // действие (R36): узлы и материалы до сбора списка материалов — клоны материалов узлов действия тоже проявляются
+    ex.actions = this.bindActions(ex.slug, model, toParent, prep);
     const mats = new Set<Material>();
     model.traverse((o) => {
       const m = (o as Mesh).material as Material | Material[] | undefined;
       if (!m) return;
       for (const mat of Array.isArray(m) ? m : [m]) {
+        if (!mats.has(mat)) prep(mat);
         mats.add(mat);
-        if (mat.name === 'accent') (mat as MeshStandardMaterial).color?.copy(this.signal);
-        mat.userData.baseOpacity = mat.opacity;
-        // всегда в прозрачном проходе (с записью глубины): проявление без перекомпиляции шейдеров на лету
-        mat.transparent = true;
-        mat.depthWrite = true;
       }
     });
     ex.materials = [...mats];
 
-    // радиус разнесённого вида: раздвинуть полностью, померить, вернуть
+    // габариты для кадрирования (в осях опоры: norm ещё не в позе) — собранная и разнесённая
+    const bA = visibleBox(norm);
+    ex.boxA = [bA.min.toArray() as V3, bA.max.toArray() as V3];
     this.applyExplode(ex, 1, null);
     model.updateMatrixWorld(true);
-    const eb = new Box3().setFromObject(norm);
-    const es = eb.getBoundingSphere(new Sphere());
+    const bE = visibleBox(norm);
+    ex.boxE = [bE.min.toArray() as V3, bE.max.toArray() as V3];
+    const es = bE.getBoundingSphere(new Sphere());
     ex.fitRadius = Math.max(1, es.radius + es.center.length() * 0.5);
     this.applyExplode(ex, 0, null);
+    for (const o of excluded) o.visible = true;
+    for (const a of ex.actions) this.applyAction(a, 0, 0);
     ex.holder.add(norm);
-    ex.ring.scale.setScalar(Math.max(1.05, ex.fitRadius * 0.92));
-    ex.ring.position.y = -0.62;
+    ex.fit = null;
+  }
+
+  /** Связать дорожки действия с узлами и материалами модели (нет — дорожка пропускается). */
+  private bindActions(slug: string, model: Object3D, toParent: (n: Object3D, v: Vector3) => Vector3, prep: (m: Material) => void): ActionBind[] {
+    const spec = ACTIONS[slug];
+    if (!spec) return [];
+    const out: ActionBind[] = [];
+    const partNodes = new Set<Object3D>();
+    model.traverse((o) => {
+      if (Array.isArray((o.userData as { explode?: unknown }).explode)) partNodes.add(o);
+    });
+    const vec = (v: unknown) => (Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number') ? new Vector3(...(v as [number, number, number])) : null);
+    for (const track of spec.tracks) {
+      const nodes: Object3D[] = [];
+      for (const name of track.nodes ?? []) {
+        const n = model.getObjectByName(name);
+        if (n) nodes.push(n);
+      }
+      const bind: ActionBind = { track, nodes: [], isPart: [], base: [], off: [], hidden: [], baseQ: [], axis: [], angle: [], mats: [], screen: null };
+      if (track.kind === 'glow' || track.kind === 'screen') {
+        // материалы по имени; нет — свои копии материалов узла (общий материал не загорится целиком)
+        const found: MeshStandardMaterial[] = [];
+        const names = new Set(track.materials);
+        model.traverse((o) => {
+          const m = (o as Mesh).material as Material | Material[] | undefined;
+          for (const mat of m ? (Array.isArray(m) ? m : [m]) : []) if (names.has(mat.name) && 'emissive' in mat && !found.includes(mat as MeshStandardMaterial)) found.push(mat as MeshStandardMaterial);
+        });
+        if (!found.length) {
+          for (const n of nodes) {
+            n.traverse((o) => {
+              const mesh = o as Mesh;
+              if (!mesh.isMesh) return;
+              const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              const cl = list.map((m) => {
+                const c = (m as Material).clone();
+                prep(c);
+                return c;
+              });
+              mesh.material = Array.isArray(mesh.material) ? cl : cl[0]!;
+              for (const c of cl) if ('emissive' in c) found.push(c as MeshStandardMaterial);
+            });
+          }
+        }
+        for (const m of found) {
+          const glow = (m.userData as { glow?: { color?: unknown; intensity?: unknown } }).glow;
+          const intensity = typeof glow?.intensity === 'number' ? glow.intensity : track.fallback.intensity;
+          // цвет — emissiveFactor файла; чёрный (чужая модель) — из extras.glow.color или сценария
+          if (m.emissive.r + m.emissive.g + m.emissive.b < 1e-4) m.emissive.set(typeof glow?.color === 'string' ? glow.color : track.fallback.color);
+          bind.mats.push({ m, intensity, base: m.emissiveIntensity ?? 0 });
+        }
+        if (track.kind === 'screen' && found.length) bind.screen = makeScreen(found, nodes, track.fallback.color);
+        if (!bind.mats.length) continue;
+        out.push(bind);
+        continue;
+      }
+      for (const n of nodes) {
+        const act = ((n.userData as { action?: Record<string, unknown> }).action ?? {}) as Record<string, unknown>;
+        let off: Vector3 | null = null;
+        if (track.kind === 'approach') {
+          const target = vec(act.target);
+          if (!target) continue; // некуда вести
+          const from = vec(act.from) ?? n.position.clone();
+          off = toParent(n, target.sub(from));
+        } else if (track.kind === 'press') {
+          const axis = (vec(act.axis) ?? new Vector3(0, -1, 0)).normalize();
+          const depth = typeof act.depth === 'number' ? act.depth : 0.01;
+          off = toParent(n, axis.multiplyScalar(depth));
+        } else off = new Vector3();
+        bind.nodes.push(n);
+        bind.isPart.push(partNodes.has(n));
+        bind.base.push(n.position.clone());
+        bind.off.push(off);
+        bind.hidden.push(act.hidden === true);
+        bind.baseQ.push(n.quaternion.clone());
+        bind.axis.push((vec(act.axis) ?? new Vector3(0, 1, 0)).normalize());
+        bind.angle.push((typeof act.angle === 'number' ? act.angle : 90) * DEG);
+      }
+      if (bind.nodes.length) out.push(bind);
+    }
+    return out;
   }
 
   private ensureEnv(): void {
@@ -316,52 +420,121 @@ export class ShowcaseRig {
     for (const a of ex.anchors) if (a.follow >= 0) a.node.position.copy(a.base).addScaledVector(a.dir, ks[a.follow]!);
   }
 
+  private readonly tmpQ = new Quaternion();
+
+  /** Одна дорожка действия во время ts (с от начала); time — секунды (бегущая волна экрана). */
+  private applyAction(b: ActionBind, ts: number, time: number): void {
+    const tr = b.track;
+    const v = keysAt(tr.keys, ts);
+    b.nodes.forEach((n, i) => {
+      if (tr.kind === 'approach' || tr.kind === 'press') {
+        if (!b.isPart[i]) n.position.copy(b.base[i]!);
+        n.position.addScaledVector(b.off[i]!, v);
+        if (tr.kind === 'approach') n.visible = approachVisible(v, b.hidden[i]!);
+      } else if (tr.kind === 'rotate') {
+        n.quaternion.copy(b.baseQ[i]!).multiply(this.tmpQ.setFromAxisAngle(b.axis[i]!, b.angle[i]! * v));
+      }
+    });
+    for (const g of b.mats) g.m.emissiveIntensity = g.base + (g.intensity - g.base) * v;
+    if (b.screen && v > 0.002) drawScreen(b.screen, time, v);
+  }
+
   /** Начало кадра: обнулить счётчик видимых. */
   beginFrame(): void {
     this.visibleCount = 0;
   }
 
+  /** Кадрирование для области (кэш по размеру области и окна). */
+  private fitFor(ex: Exhibit, spec: FitSpec): NonNullable<Exhibit['fit']> {
+    const bw = Math.round((spec.box.right - spec.box.left) / 4);
+    const bh = Math.round((spec.box.bottom - spec.box.top) / 4);
+    const key = `${bw}|${bh}|${spec.vw}|${spec.vh}|${Math.round(spec.maxW ?? 0)}|${Math.round(spec.maxH ?? 0)}`;
+    if (ex.fit && ex.fit.key === key) return ex.fit;
+    const pts = (b: [V3, V3]) => {
+      const c = boxCorners(b[0], b[1]);
+      const all: V3[] = [];
+      for (const [pitch, yaw] of FIT_SAMPLES) all.push(...rotateYXZ(c, (pitch + ex.pitchOffset) * DEG, (yaw + ex.yawOffset) * DEG, 0));
+      return all;
+    };
+    const center = { x: (spec.box.left + spec.box.right) / 2, y: (spec.box.top + spec.box.bottom) / 2 };
+    const a = fitDistance(pts(ex.boxA), { ...spec, center });
+    // разнесённый вид — с запасом под подписи: 80 % ширины и 72 % высоты области
+    const bwPx = spec.box.right - spec.box.left;
+    const bhPx = spec.box.bottom - spec.box.top;
+    const e = fitDistance(pts(ex.boxE), { ...spec, center, maxW: Math.min(spec.maxW ?? bwPx, bwPx * 0.8), maxH: Math.min(spec.maxH ?? bhPx, bhPx * 0.72) });
+    ex.fit = {
+      key,
+      dA: a.distance,
+      dE: Math.max(a.distance, e.distance),
+      offA: [a.pivotPx.x - center.x, a.pivotPx.y - center.y],
+      offE: [e.pivotPx.x - center.x, e.pivotPx.y - center.y],
+    };
+    return ex.fit;
+  }
+
   /**
-   * Поставить модель по состоянию витрины в прямоугольник stage (px окна).
-   * side: 1 — модель справа (текст слева) → поворот «к тексту».
+   * Поставить модель по состоянию витрины в область spec (core/framing.ts → exhibitSpec) и проиграть действие.
+   * actionT — часы действия 0…1 (core/actions.ts → actionClock).
    */
-  apply(slug: string, st: ShowcaseState, stage: { left: number; top: number; width: number; height: number }, vw: number, vh: number, eases: Eases, time: number, paused: boolean): void {
+  apply(slug: string, st: ShowcaseState, spec: FitSpec | null, eases: Eases, time: number, paused: boolean, actionT = 0): void {
     const ex = this.exhibits.get(slug);
     if (!ex) return;
-    const show = ex.state === 'ready' && st.visible && stage.width > 8 && stage.height > 8;
+    const box = spec?.box;
+    const show = ex.state === 'ready' && st.visible && !!box && box.right - box.left > 8 && box.bottom - box.top > 8;
     ex.pivot.visible = show;
     ex.opacity = show ? st.opacity : 0;
-    if (!show) return;
+    if (!show || !spec) return;
     this.visibleCount++;
-
+    const { vw, vh } = spec;
     const tan = Math.tan((SHOWCASE_FOV * DEG) / 2);
     const aspect = vw / vh;
-    const radiusPx = (FIT * Math.min(stage.width, stage.height)) / 2;
-    const R = ex.fitRadius;
-    const d0 = (R * vh) / (2 * tan * Math.max(40, radiusPx));
+    const fit = this.fitFor(ex, spec);
+    const ke = eases.traverse(Math.min(1, st.explode * 1.6));
+    const d0 = fit.dA + (fit.dE - fit.dA) * ke;
     const d = d0 * (1 + st.depth * 0.18);
-    const cx = stage.left + stage.width / 2;
-    const cy = stage.top + stage.height / 2;
+    const cx = (spec.box.left + spec.box.right) / 2 + fit.offA[0] + (fit.offE[0] - fit.offA[0]) * ke;
+    const cy = (spec.box.top + spec.box.bottom) / 2 + fit.offA[1] + (fit.offE[1] - fit.offA[1]) * ke;
     const nx = (cx / vw) * 2 - 1;
     const ny = 1 - (cy / vh) * 2 + st.rise * 2;
     ex.pivot.position.set(nx * tan * aspect * d, ny * tan * d, -d);
     ex.pivot.scale.setScalar(st.scale);
-    ex.pivot.rotation.order = 'YXZ';
     // повернуть объект к камере (камера в начале координат): лёгкий доворот к центру кадра
     const face = Math.atan2(ex.pivot.position.x, d);
     const pitch = Math.max(-10, Math.min(60, st.pitchDeg + ex.pitchOffset));
     ex.pivot.rotation.set(pitch * DEG, (st.yawDeg + ex.yawOffset) * DEG + face, 0);
     this.applyExplode(ex, st.explode, eases.traverse);
+    const ts = actionT * (ACTIONS[ex.slug]?.duration ?? 3);
+    for (const a of ex.actions) this.applyAction(a, ts, paused ? 0 : time);
 
     // проявление (материалы с install() в прозрачном проходе, глубина пишется — перекрытия верные)
     const op = st.opacity;
     for (const m of ex.materials) m.opacity = ((m.userData.baseOpacity as number) ?? 1) * op;
-    const ru = ex.ring.material.uniforms;
-    ex.ring.visible = st.ring > 0.003;
-    ru.uOpacity!.value = st.ring * op * 0.9;
-    ru.uSweep!.value = Math.min(1, st.ring * 1.15);
-    if (!paused) ru.uSpin!.value = (time * 0.03) % 1;
     ex.pivot.updateMatrixWorld(true);
+  }
+
+  /** Экранный габарит модели сейчас (px окна): проекция габарита видимых частей. */
+  screenRect(ex: Exhibit, vw: number, vh: number): Rect {
+    const b = visibleBox(ex.holder);
+    if (b.isEmpty()) return { left: 0, top: 0, right: 0, bottom: 0 };
+    const pts = boxCorners(b.min.toArray() as V3, b.max.toArray() as V3).map((p) => {
+      const v = new Vector3(...p).project(this.camera);
+      return { x: (v.x * 0.5 + 0.5) * vw, y: (-v.y * 0.5 + 0.5) * vh };
+    });
+    return boundsOf(pts);
+  }
+
+  /** Точки «орбиты» (эллипс на плоскости под моделью) на экране, px. */
+  orbitPoints(ex: Exhibit, vw: number, vh: number, n = 56): Array<{ x: number; y: number }> {
+    const y = ex.boxA[0][1] - 0.04;
+    const r = Math.max(0.9, ex.fitRadius * 0.78);
+    const out: Array<{ x: number; y: number }> = [];
+    const v = new Vector3();
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      v.set(Math.cos(a) * r, y, Math.sin(a) * r).applyMatrix4(ex.pivot.matrixWorld).project(this.camera);
+      out.push({ x: (v.x * 0.5 + 0.5) * vw, y: (-v.y * 0.5 + 0.5) * vh });
+    }
+    return out;
   }
 
   /** Экранные точки якорей подписей (px окна) и признак «якорь на обратной стороне». */
@@ -389,17 +562,117 @@ export class ShowcaseRig {
   resize(vw: number, vh: number): void {
     this.camera.aspect = vw / Math.max(1, vh);
     this.camera.updateProjectionMatrix();
+    for (const ex of this.exhibits.values()) ex.fit = null;
   }
 
   dispose(): void {
     for (const ex of this.exhibits.values()) {
       disposeTree(ex.holder);
-      ex.ring.geometry.dispose();
-      ex.ring.material.dispose();
+      for (const a of ex.actions) a.screen?.tex.dispose();
     }
     this.exhibits.clear();
     this.env?.dispose();
   }
+}
+
+/** Габарит видимых сеток (невидимые — например, палец до «действия» — не раздувают рамку HUD). */
+export function visibleBox(root: Object3D): Box3 {
+  root.updateWorldMatrix(true, true);
+  const out = new Box3();
+  const tmp = new Box3();
+  root.traverseVisible((o) => {
+    const g = (o as Mesh).geometry as BufferGeometry | undefined;
+    if (!(o as Mesh).isMesh || !g) return;
+    if (!g.boundingBox) g.computeBoundingBox();
+    if (!g.boundingBox) return;
+    tmp.copy(g.boundingBox).applyMatrix4(o.matrixWorld);
+    out.union(tmp);
+  });
+  return out;
+}
+
+/** Экран OLED: холст с бегущей синусоидой как emissiveMap (назначается до компиляции — без перекомпиляции на лету). */
+function makeScreen(mats: MeshStandardMaterial[], nodes: Object3D[], color: string): ActionBind['screen'] {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext('2d');
+  } catch {
+    ctx = null;
+  }
+  if (!ctx || typeof ctx.fillRect !== 'function') return null;
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  for (const m of mats) {
+    m.emissiveMap = tex;
+    m.emissive.setRGB(1, 1, 1);
+    m.needsUpdate = true;
+  }
+  // у сетки экрана может не быть UV — плоская развёртка по двум большим осям габарита
+  for (const n of nodes) {
+    n.traverse((o) => {
+      const g = (o as Mesh).geometry as BufferGeometry | undefined;
+      if (!(o as Mesh).isMesh || !g || g.getAttribute('uv')) return;
+      const pos = g.getAttribute('position');
+      if (!pos) return;
+      g.computeBoundingBox();
+      const bb = g.boundingBox!;
+      const size = bb.getSize(new Vector3());
+      const axes = [0, 1, 2].sort((a, b) => size.getComponent(b) - size.getComponent(a));
+      const [ua, va] = [axes[0]!, axes[1]!];
+      const uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        const p = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+        uv[i * 2] = (p[ua]! - bb.min.getComponent(ua)) / Math.max(1e-6, size.getComponent(ua));
+        uv[i * 2 + 1] = (p[va]! - bb.min.getComponent(va)) / Math.max(1e-6, size.getComponent(va));
+      }
+      g.setAttribute('uv', new BufferAttribute(uv, 2));
+    });
+  }
+  const s = { ctx, tex, w: canvas.width, h: canvas.height, color };
+  drawScreen(s, 0, 0);
+  return s;
+}
+
+function drawScreen(s: NonNullable<ActionBind['screen']>, time: number, on: number): void {
+  const { ctx, w, h } = s;
+  ctx.fillStyle = '#02070c';
+  ctx.fillRect(0, 0, w, h);
+  if (on <= 0.002) {
+    s.tex.needsUpdate = true;
+    return;
+  }
+  // сетка осциллографа
+  ctx.globalAlpha = 0.22 * on;
+  ctx.strokeStyle = s.color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= w; x += w / 8) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+  }
+  for (let y = 0; y <= h; y += h / 4) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+  // бегущая синусоида
+  ctx.globalAlpha = on;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  const phase = time * 5;
+  for (let i = 0; i <= 64; i++) {
+    const x = i / 64;
+    const y = sineSample(x, phase) * h;
+    if (i === 0) ctx.moveTo(x * w, y);
+    else ctx.lineTo(x * w, y);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  s.tex.needsUpdate = true;
 }
 
 /** Разлёт без разметки: дочерние узлы корня — от центра наружу и слоями по высоте (снизу вверх). */

@@ -125,7 +125,8 @@ export class SkyCpu {
     return col;
   }
 
-  shade(rd: C3, U: SkyUniforms, flow: [number, number], fragX: number, fragY: number): C3 {
+  /** alt — высота над облаками (uAlt шейдера, R33): 1 — как в hero. */
+  shade(rd: C3, U: SkyUniforms, flow: [number, number], fragX: number, fragY: number, alt = 1): C3 {
     const G = SKY_GEOMETRY;
     const e = rd[1];
     const mu = Math.max(rd[0] * U.sunDir[0] + rd[1] * U.sunDir[1] + rd[2] * U.sunDir[2], 0);
@@ -170,19 +171,21 @@ export class SkyCpu {
       const edge = mix(0.62, 0.4, U.cover);
       // нижняя подстилка: плоский тусклый слой в просветах (глубина)
       {
-        const t2 = G.deck / ne;
+        const t2 = (G.deck * alt) / ne;
         const n2 = this.fbm((rd[0] * t2 - flow[0] * 0.8) * 0.3 + 17.3, (rd[2] * t2 - flow[1] * 0.8) * 0.3 - 8.1, 3);
         const deckA = smoothstep(0.38, 0.62, n2) * Math.exp(-t2 * G.fogK * 1.5);
         col = mix3(col, mix3(U.cloudDeep, U.cloudShade, smoothstep(0.45, 0.75, n2)), deckA * 0.85);
       }
-      const tEnter = G.slabTop / ne;
+      const slabTop = G.slabTop * alt;
+      const slabBottom = G.slabBottom * alt;
+      const tEnter = slabTop / ne;
       if (tEnter < G.tMax) {
         // Облака — карта высот (столб от низа плиты до hh·толщина). Марш по лучу без случайного сдвига
         // (нет «песка»), мягкая граница ±soft, накопление по закону Бугера, освещение в каждой точке.
-        const tExit = Math.min(G.slabBottom / ne, G.tMax * 1.2);
+        const tExit = Math.min(slabBottom / ne, G.tMax * 1.2);
         const steps = this.steps;
         const dt = (tExit - tEnter) / steps;
-        const thick = G.slabBottom - G.slabTop;
+        const thick = slabBottom - slabTop;
         const sample = (t: number) => {
           const qx = (rd[0] * t - flow[0]) * G.cloudScale;
           const qz = (rd[2] * t - flow[1]) * G.cloudScale;
@@ -191,7 +194,7 @@ export class SkyCpu {
           const wz = qz + 0.3 * this.noise(qx * 0.4, qz * 0.4 + 3.7);
           const h = this.fbm(wx, wz, oct);
           const hh = clamp01(((h - edge) / (1 - edge)) * 1.9) ** 0.6;
-          const diff = -G.slabBottom + hh * thick - rd[1] * t;
+          const diff = -slabBottom + hh * thick - rd[1] * t;
           return { diff, hh, wx, wz };
         };
         let acc = 0;
@@ -259,7 +262,7 @@ export function renderSkyCpu(
   height: number,
   U: SkyUniforms,
   noise: Uint8Array,
-  opts: { flow?: [number, number]; basis?: { right: C3; up: C3; fwd: C3 }; steps?: number } = {},
+  opts: { flow?: [number, number]; basis?: { right: C3; up: C3; fwd: C3 }; steps?: number; alt?: number } = {},
 ): Uint8ClampedArray {
   const cpu = new SkyCpu(noise, opts.steps);
   const basis = opts.basis ?? skyBasis();
@@ -276,7 +279,7 @@ export function renderSkyCpu(
       let rz = basis.fwd[2] + ndcX * tanX * basis.right[2] + ndcY * tanY * basis.up[2];
       const l = Math.hypot(rx, ry, rz);
       rx /= l; ry /= l; rz /= l;
-      const c = cpu.shade([rx, ry, rz], U, flow, i + 0.5, height - j - 0.5);
+      const c = cpu.shade([rx, ry, rz], U, flow, i + 0.5, height - j - 0.5, opts.alt ?? 1);
       const o = (j * width + i) * 4;
       out[o] = Math.round(c[0] * 255);
       out[o + 1] = Math.round(c[1] * 255);

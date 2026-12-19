@@ -29,7 +29,15 @@ class FakeStage {
   camera = new PerspectiveCamera(35, W / H, 0.05, 200);
   scene = new Scene();
   moods: Array<[number, number]> = [];
-  sky = { flow: new Vector2(), size: { w: 576, h: 360 }, setMood: (b: number, d: number) => this.moods.push([b, d]) };
+  hazes: number[] = [];
+  alts: number[] = [];
+  sky = {
+    flow: new Vector2(),
+    size: { w: 576, h: 360 },
+    setMood: (b: number, d: number) => this.moods.push([b, d]),
+    setHaze: (h: number) => this.hazes.push(h),
+    setAltitude: (a: number) => this.alts.push(a),
+  };
   drone = new DroneRig();
   overlays: OverlayPass[] = [];
   dpr = 1;
@@ -115,7 +123,7 @@ function makeEnv(opts: { droneOk?: boolean } = {}) {
     frame.getBoundingClientRect = () => rect(0, frameTop(), W, H);
     stage.getBoundingClientRect = () => rect(W * 0.5, frameTop() + 90, W * 0.45, H * 0.5);
     return {
-      slug, el, frame, stage, side: 1, model,
+      slug, el, frame, stage, side: i % 2 ? -1 : 1, model,
       progress: () => 0, enter: () => 0, visible: () => true,
     };
   };
@@ -220,8 +228,8 @@ describe('витрина в контроллере', () => {
     expect(exhibits).toContainEqual(['bsync-firmware', 'failed']); // 404 → запасной кадр
     expect(status.s.showcase['bsync-firmware']).toMatch(/^missing/);
 
-    // середина пина: разнесённый вид, подписи
-    setScroll(pinY(0, 0.52));
+    // разнесённый вид, подписи (q 0,4)
+    setScroll(pinY(0, 0.4));
     await run(1.2);
     const host = env.items[0]!.frame!;
     expect(host.dataset.showcasePhase).toBe('labels');
@@ -245,10 +253,28 @@ describe('витрина в контроллере', () => {
     await run(0.1);
     expect(tags[0]!.textContent).toBe('Microcontroller');
 
-    // сборка к концу пина — подписи гаснут
+    // HUD: уголки-трекер и ярлык с названием и «модель временная»
+    const hud = layer.querySelector<SVGGElement>('[data-hud="ter-1"]')!;
+    expect(hud).toBeTruthy();
+    expect(Number(hud.getAttribute('opacity'))).toBeGreaterThan(0.5);
+    expect(hud.textContent).toContain('ui.droneTemporary');
+    // подписи не налезают друг на друга
+    const boxes = tags.filter((t) => Number(t.style.opacity) > 0.3).map((t) => {
+      const mm = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(t.style.transform)!;
+      return { l: Number(mm[1]), t: Number(mm[2]), r: Number(mm[1]) + 120, b: Number(mm[2]) + 32 };
+    });
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]!;
+      const b = boxes[j]!;
+      expect(a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t).toBe(false);
+    }
+    // небо у кромки облаков
+    expect(stage.alts.at(-1)!).toBeLessThan(0.6);
+
+    // сборка и «действие» к концу пина — подписи гаснут
     setScroll(pinY(0, 0.97));
     await run(1);
-    expect(host.dataset.showcasePhase).toBe('turn');
+    expect(host.dataset.showcasePhase).toBe('action');
     expect(Number(tags[0]!.style.opacity || 0)).toBeLessThan(0.01);
 
     // уход: кадр уехал вверх
@@ -275,22 +301,51 @@ describe('витрина в контроллере', () => {
     expect(chip().position.distanceTo(base)).toBeLessThan(1e-3);
   });
 
-  it('дрон сопровождает витрину: маленький, в верхнем углу напротив модели; после — возвращается', async () => {
+  it('дрон сопровождает витрину: маленький, в верхней полосе над моделью (не над плашкой); на стыке перелетает; после — возвращается', async () => {
     const env = await boot();
     const { stage } = env;
     const sp = () => stage.project(stage.drone.root.position, { x: 0, y: 0 });
     // влёт после загрузки закончился — дрон в покое
     for (let k = 0; k < 40 && env.states.at(-1) !== 'rest'; k++) await env.run(0.25);
     expect(env.states.at(-1)).toBe('rest');
-    env.setScroll(env.pinY(1, 0.5));
+    env.setScroll(env.pinY(0, 0.5));
     await env.run(2.5);
     const p = sp();
-    expect(p.x).toBeLessThan(W * 0.35); // модель справа (side 1) → дрон слева
-    expect(p.y).toBeLessThan(H * 0.35);
+    expect(p.x).toBeGreaterThan(W * 0.55); // модель справа (side 1) → дрон над ней, справа
+    expect(p.y).toBeLessThan(H * 0.2);
     expect(stage.drone.root.position.z).toBeLessThan(-2.5); // далеко = маленький
     env.setScroll(0);
     await env.run(2.5);
     expect(stage.drone.root.position.z).toBeGreaterThan(-2.5);
+  });
+
+  it('стык проектов: дымка (проход сквозь облака), дрон сопровождения перелетает на сторону следующей модели без скачков', async () => {
+    const env = await boot();
+    const { stage } = env;
+    for (let k = 0; k < 40 && env.states.at(-1) !== 'rest'; k++) await env.run(0.25);
+    const joint = firstTop + TRACK_H - 0.5 * H;
+    env.setScroll(joint - 0.6 * H);
+    await env.run(2);
+    const xs: number[] = [];
+    let hazeMax = 0;
+    for (let y = joint - 0.6 * H; y <= joint + 0.6 * H; y += 0.02 * H) {
+      env.setScroll(y);
+      await env.run(1 / 15);
+      xs.push(stage.project(stage.drone.root.position, { x: 0, y: 0 }).x);
+      hazeMax = Math.max(hazeMax, stage.hazes.at(-1) ?? 0);
+    }
+    await env.run(2);
+    const xEnd = stage.project(stage.drone.root.position, { x: 0, y: 0 }).x;
+    expect(xs[0]!).toBeGreaterThan(W * 0.55); // над моделью справа
+    expect(xEnd).toBeLessThan(W * 0.45); // следующая модель слева — дрон над ней
+    let maxJump = 0;
+    for (let i = 1; i < xs.length; i++) maxJump = Math.max(maxJump, Math.abs(xs[i]! - xs[i - 1]!));
+    expect(maxJump).toBeLessThan(W * 0.12);
+    expect(hazeMax).toBeGreaterThan(0.5);
+    // вдали от стыка дымки нет
+    env.setScroll(env.pinY(0, 0.3));
+    await env.run(1);
+    expect(stage.hazes.at(-1)!).toBeLessThan(0.01);
   });
 
   it('модель дрона не загрузилась — небо и витрина работают, страница получает failed для дрона', async () => {

@@ -4,7 +4,7 @@
  * по атрибутам data-i18n без перезагрузки.
  */
 import type { Content } from '../content/content.ts';
-import { leadOf } from '../content/projects.ts';
+import { leadOf, shortTitleOf, titleSubOf } from '../content/projects.ts';
 import { LANGS, type Lang, type Localized, STATUSES, UI_KEYS } from '../content/schema.ts';
 import { splitPair } from '../shared/text.ts';
 
@@ -63,6 +63,9 @@ export function buildDictionaries({ site, drone, projects }: Content): Dictionar
       put(`project.${p.slug}.title`, p.title);
       put(`project.${p.slug}.summary`, p.summary);
       d[`project.${p.slug}.lead`] = leadOf(p, lang);
+      // витрина (R35): крупно — короткое название, мелко — полное (пусто, если совпадают)
+      d[`project.${p.slug}.shortTitle`] = shortTitleOf(p, lang);
+      d[`project.${p.slug}.titleSub`] = titleSubOf(p, lang);
       p.links.forEach((l, i) => put(`project.${p.slug}.link.${i}`, l.label));
       d[`project.${p.slug}.reposCount`] = site.ui.reposCount[lang].replace('{n}', String(p.links.length));
     }

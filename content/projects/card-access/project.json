@@ -3,6 +3,10 @@
     "ru": "Доступ по карте",
     "en": "Card access"
   },
+  "shortTitle": {
+    "ru": "Доступ по карте",
+    "en": "Card access"
+  },
   "summary": {
     "ru": "Свой драйвер RFID-считывателя на ESP32 для доступа по карте. C++ и ESP-IDF.",
     "en": "My own RFID reader driver on ESP32 for card access. C++ with ESP-IDF."
