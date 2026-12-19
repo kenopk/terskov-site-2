@@ -4,7 +4,7 @@
  * по атрибутам data-i18n без перезагрузки.
  */
 import type { Content } from '../content/content.ts';
-import { leadOf, shortTitleOf, titleSubOf } from '../content/projects.ts';
+import { leadOf, ribbonOrder, shortTitleOf, titleSubOf } from '../content/projects.ts';
 import { LANGS, type Lang, type Localized, STATUSES, UI_KEYS } from '../content/schema.ts';
 import { splitPair } from '../shared/text.ts';
 
@@ -38,11 +38,22 @@ export function buildDictionaries({ site, drone, projects }: Content): Dictionar
         put(`${k}.groups.${i}.value`, g.value);
         // короткие части значения (теги навыков) — только если на обоих языках их поровну
         splitPair(g.value.ru, g.value.en)?.[lang].forEach((part, j) => { d[`${k}.groups.${i}.part.${j}`] = part; });
+        // R41: чипы-орбиты — короткие формы от копирайтера
+        g.chips?.forEach((ch, j) => put(`${k}.groups.${i}.chip.${j}`, ch));
       });
+      if (s.orbitLabel) {
+        put(`${k}.orbit.inner`, s.orbitLabel.inner);
+        put(`${k}.orbit.outer`, s.orbitLabel.outer);
+      }
       s.entries.forEach((e, i) => {
         put(`${k}.entries.${i}.title`, e.title);
         if (e.period) put(`${k}.entries.${i}.period`, e.period);
         e.items.forEach((it, j) => put(`${k}.entries.${i}.items.${j}`, it));
+        if (e.marker) put(`${k}.entries.${i}.marker`, e.marker);
+        e.tags.forEach((tg, j) => {
+          put(`${k}.entries.${i}.tags.${j}.label`, tg.label);
+          tg.items.forEach((it, m) => put(`${k}.entries.${i}.tags.${j}.item.${m}`, it));
+        });
       });
       s.anchors.forEach((a, i) => {
         put(`${k}.anchors.${i}.label`, a.label);
@@ -59,7 +70,12 @@ export function buildDictionaries({ site, drone, projects }: Content): Dictionar
       put(`callout.${i}.label`, c.label);
       if (c.value) put(`callout.${i}.value`, c.value);
     });
+    // лента «Все проекты» (R41): порядковый номер карточки и подпись ссылки на репозиторий
+    const ribbon = ribbonOrder(projects);
     for (const p of projects) {
+      d[`project.${p.slug}.ribbonPos`] = site.ui.ribbonCardPos[lang]
+        .replace('{n}', String(ribbon.indexOf(p) + 1)).replace('{total}', String(ribbon.length));
+      d[`project.${p.slug}.repoAria`] = site.ui.repoAria[lang].replace('{title}', p.title[lang]);
       put(`project.${p.slug}.title`, p.title);
       put(`project.${p.slug}.summary`, p.summary);
       d[`project.${p.slug}.lead`] = leadOf(p, lang);

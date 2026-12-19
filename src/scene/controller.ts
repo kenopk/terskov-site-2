@@ -10,9 +10,11 @@ import type { SectionId } from '../content/schema.ts';
 import { damp, FlightAttitude } from './core/attitude.ts';
 import { Choreographer, chooseJointShift, closeHoldPosition, computeCloseScale, type ChoreoFrame, type ChoreoTokens, type Phase } from './core/choreo.ts';
 import { makeEases } from './core/easing.ts';
-import { autoCloseUpEligible, type Quality } from './core/mode.ts';
-import { QualityGovernor } from './core/quality.ts';
+import { autoCloseUpEligible, type Quality, type SceneProfile } from './core/mode.ts';
+import { LowFpsWatch, QualityGovernor } from './core/quality.ts';
+import { TransitGate } from './core/transit.ts';
 import { avoidOffset } from './core/avoid.ts';
+import { gazeOffsets, LOOK, liveStationPosition, pinWeight } from './core/look.ts';
 import { boxCorners, closeupSpec, fitDistance, HEADER_PX } from './core/framing.ts';
 import { boundsOf, fromDom, intersects, type Rect as SRect } from './core/rect.ts';
 import { stationTransition, worldPose } from './core/world.ts';
@@ -46,6 +48,8 @@ export interface ControllerDeps {
   status?: StatusBoard;
   /** стартовое качество (core/mode.ts) */
   quality?: Quality;
+  /** R40: профиль (lite — телефон/планшет) */
+  profile?: SceneProfile;
 }
 
 export async function mountFull(ctx: SceneContext, deps: ControllerDeps = {}): Promise<SceneApi | void> {
@@ -107,7 +111,7 @@ class Controller {
   private rig: ShowcaseRig | null = null;
   private director: ShowcaseDirector | null = null;
   private labels: PartLabels | null = null;
-  private show: DirectorFrame = { mood: 0, escort: 0, side: 1, transition: 0, haze: 0, focus: null, modelRects: [], topReserve: 0 };
+  private show: DirectorFrame = { mood: 0, escort: 0, side: 1, transition: 0, haze: 0, focus: null, modelRects: [], topReserve: 0, tabRects: [] };
   private hud: HudOverlay | null = null;
   /** габарит модели дрона в осях корня (для кадрирования крупного плана, R32) */
   private droneBox: [V3, V3] | null = null;
@@ -128,6 +132,27 @@ class Controller {
   private mood = 0;
   private paused = false;
   private tickErrors = 0;
+  /** R40: облегчённый профиль (телефон/планшет) */
+  private readonly lite: boolean;
+  /** R40: устойчиво низкий fps → нижняя ступень → статичный режим */
+  private lowFps: LowFpsWatch | null = null;
+  /** R3-2: «телепорт» дрона на большом скачке прокрутки */
+  private readonly transit = new TransitGate();
+  private droneScale = 1;
+  /** R45: станции, которые задаёт страница (layout.droneStations / [data-drone-station]) — слоты по id секции */
+  private readonly stationEls = new Map<string, HTMLElement>();
+  /** id станций, которые в этом кадре стоят по слоту страницы */
+  private readonly liveIds = new Set<string>();
+  /** глубина станций из drone.config (запас для узкого слота) */
+  private configDepth = new Map<string, number>();
+  private configYaw = new Map<string, number>();
+  /** R45: точка «взгляда» (px окна) и сглаженный доворот */
+  private lookPoint: { x: number; y: number } | null = null;
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private lookActive = 0;
+  /** R45: проекция дрона по последнему кадру (SceneApi.droneScreen) */
+  private screenDrone: { x: number; y: number; span: number } | null = null;
 
   constructor(ctx: SceneContext, deps: ControllerDeps) {
     this.ctx = ctx;
@@ -136,6 +161,7 @@ class Controller {
     this.paused = Boolean(ctx.motion.paused);
     this.choreo = new Choreographer(V2 as unknown as ChoreoTokens, this.eases, ctx.callouts.items.length);
     this.skyEnabled = ctx.data.background.mode !== 'image';
+    this.lite = deps.profile === 'lite';
   }
 
   get api(): SceneApi {
@@ -146,13 +172,16 @@ class Controller {
       setPaused: (p: boolean) => {
         this.paused = p;
       },
+      lookAt: (x: number, y: number) => this.setLook(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null),
+      lookAway: () => this.setLook(null),
+      droneScreen: () => (this.screenDrone ? { ...this.screenDrone } : null),
     };
   }
 
   async init(): Promise<boolean> {
     const { ctx } = this;
     try {
-      const o: StageOpts = { host: ctx.canvasHost, dprMax: perfTokens.dprMax, vfovDeg: VFOV, skyEnabled: this.skyEnabled, onFail: (r) => this.fail(r) };
+      const o: StageOpts = { host: ctx.canvasHost, dprMax: perfTokens.dprMax, vfovDeg: VFOV, skyEnabled: this.skyEnabled, lite: this.lite, onFail: (r) => this.fail(r) };
       this.stage = this.deps.createStage ? this.deps.createStage(o) : new Stage(o);
     } catch (e) {
       this.status.set('failed', 'renderer', `WebGLRenderer не создан: ${String(e)}`);
@@ -164,9 +193,14 @@ class Controller {
     const A = perfTokens.adaptiveDpr;
     const low = this.deps.quality === 'low';
     // R38: на десктопе (точный указатель, широкое окно) небо не ниже 0,5; окно замера — кадры переднего плана
-    const desktop = ctx.motion.finePointer && innerWidth >= 1024;
-    this.governor = new QualityGovernor({ dprStart: this.stage.dpr, minDpr: A.minDpr, step: A.step, frameMsThreshold: A.frameMsThreshold, framesWindow: Math.max(45, A.framesWindow), low, desktop });
-    if ((low || this.governor.state.skyScale !== this.stage.skyScale) && this.stage.setQuality) this.stage.setQuality(this.governor.state);
+    const desktop = ctx.motion.finePointer && innerWidth >= 1024 && !this.lite;
+    // R40: lite — короткая лестница (dpr ≤ 1,5, небо 0,3) и окно замера короче (на телефоне реагировать быстрее)
+    this.governor = new QualityGovernor({
+      dprStart: this.stage.dpr, minDpr: A.minDpr, step: A.step, frameMsThreshold: A.frameMsThreshold,
+      framesWindow: this.lite ? 30 : Math.max(45, A.framesWindow), low, desktop, lite: this.lite,
+    });
+    if ((low || this.lite || this.governor.state.skyScale !== this.stage.skyScale) && this.stage.setQuality) this.stage.setQuality(this.governor.state);
+    this.lowFps = new LowFpsWatch();
     this.status.patch({ quality: low ? 'low' : 'high', qualityLevel: this.governor.state.level, q: this.qualitySummary() });
     this.setupShowcase();
     ctx.report.event('webgl');
@@ -195,6 +229,7 @@ class Controller {
         this.pointer = p;
         this.pointerPx = { x: ((p.x + 1) / 2) * innerWidth, y: ((p.y + 1) / 2) * innerHeight };
       }),
+      ctx.on('dronelook', (d) => this.setLook(d && Number.isFinite(d.x) && Number.isFinite(d.y) ? { x: d.x, y: d.y } : null)),
       ctx.on('projecthover', (d) => {
         this.projectX = d ? d.rect.left + d.rect.width / 2 : null;
       }),
@@ -226,11 +261,14 @@ class Controller {
       .then(() => {
         if (this.dead) return;
         ctx.report.progress(1);
-        ctx.report.event('model');
-        this.stage.drone.ensureTrails(this.stage.scene, new Color(designColor.plate));
+        // R40, прелоадер: вся тяжёлая синхронная работа (компиляция шейдеров дрона, PMREM) — ДО события 'model':
+        // по нему прелоадер может начать сворачиваться, и длинный кадр компиляции пришёлся бы на его анимацию
+        if (!this.lite) this.stage.drone.ensureTrails(this.stage.scene, new Color(designColor.plate));
         this.droneBox = this.measureDroneBox();
         this.measure();
         this.stage.precompile();
+        if (this.dead || this.stage.isFailed) return;
+        ctx.report.event('model');
         ctx.report.event('light');
         this.status.patch({ drone: 'ready' });
         this.modelAt = this.now;
@@ -272,6 +310,8 @@ class Controller {
       report: (slug, s) => this.ctx.report.exhibit?.(slug, s),
       status: (slug, s) => this.status.showcase(slug, s),
       turn: (slug, i) => this.ctx.report.showcaseTurn?.(slug, i),
+      // R3-4: в памяти до 4 моделей (lite — 3), остальные — из ArrayBuffer при возврате
+      maxResident: this.lite ? 3 : 4,
     });
     this.rig = rig;
     this.director = director;
@@ -311,7 +351,11 @@ class Controller {
       this.heroSpanPx = H / (2 * TAN_H * (CAM0[2] - hero.position[2]));
     }
     if (hero) this.heroDepth = CAM0[2] - hero.position[2];
+    this.configDepth = new Map(all.map((s) => [s.id, CAM0[2] - s.position[2]]));
+    this.configYaw = new Map(all.map((s) => [s.id, s.yawDeg]));
     this.stations = all;
+    this.liveIds.clear();
+    this.applyLiveStations(W, H);
     this.centers = order.map((id) => {
       const r = ctx.layout.sections[id]!.getBoundingClientRect();
       return r.top + sy + r.height / 2;
@@ -385,6 +429,46 @@ class Controller {
     const own = this.ctx.layout.plates;
     if (own && own.length) this.plateEls = [...own];
     else if (typeof document !== 'undefined') this.plateEls = [...document.querySelectorAll<HTMLElement>('[data-plate]')];
+    // R45: станции страницы (навыки — центр орбит)
+    this.stationEls.clear();
+    const st = this.ctx.layout.droneStations;
+    if (st) {
+      for (const [id, el] of Object.entries(st)) if (el) this.stationEls.set(id, el);
+    } else if (typeof document !== 'undefined') {
+      for (const el of document.querySelectorAll<HTMLElement>('[data-drone-station]')) {
+        const id = el.dataset.droneStation;
+        if (id) this.stationEls.set(id, el);
+      }
+    }
+  }
+
+  /**
+   * R45: станции по слотам страницы — в каждом кадре (слот может лежать в sticky-кадре и ехать с прокруткой).
+   * Слот не показан (нулевой размер) — станция из drone.config, как была (measure() её восстанавливает).
+   */
+  private applyLiveStations(W: number, H: number): void {
+    if (!this.stationEls.size || !this.stations.length) return;
+    const hero = this.stations.find((s) => s.id === 'hero');
+    let lost = false;
+    for (const s of this.stations) {
+      const el = this.stationEls.get(s.id);
+      if (!el || s.id === 'hero') continue;
+      const live = liveStationPosition(el.getBoundingClientRect(), W, H, TAN_H, CAM0[2], this.configDepth.get(s.id) ?? 5);
+      if (!live) {
+        if (this.liveIds.delete(s.id)) lost = true;
+        continue;
+      }
+      s.position = live.position;
+      // по центру — к зрителю, как в покое героя (рыскание станции hero), иначе — как в drone.config
+      s.yawDeg = live.centered && hero ? hero.yawDeg : (this.configYaw.get(s.id) ?? s.yawDeg);
+      this.liveIds.add(s.id);
+    }
+    // слот спрятали (сменился режим «орбиты» → «список») — вернуть станцию из drone.config
+    if (lost) this.measure();
+  }
+
+  private setLook(p: { x: number; y: number } | null): void {
+    this.lookPoint = p;
   }
 
   private onResize(): void {
@@ -438,8 +522,11 @@ class Controller {
 
   private fail(reason = ''): void {
     if (this.dead) return;
-    const kind: FailReason = reason.startsWith('shader') ? 'shader' : reason.startsWith('context lost') ? 'context-lost' : reason.startsWith('exception') ? 'exception' : 'renderer';
-    this.status.set('failed', kind, reason);
+    const kind: FailReason = reason.startsWith('low-fps')
+      ? 'low-fps'
+      : reason.startsWith('shader') ? 'shader' : reason.startsWith('context lost') ? 'context-lost' : reason.startsWith('exception') ? 'exception' : 'renderer';
+    // R40: низкий fps — не ошибка, а переход в статичный режим (рендеры, постер неба)
+    this.status.set(kind === 'low-fps' ? 'static' : 'failed', kind, reason);
     this.ctx.report.event('webgl_fail');
     this.ctx.report.state('failed');
     for (const it of this.ctx.showcase?.items ?? []) this.ctx.report.exhibit?.(it.slug, 'failed');
@@ -510,6 +597,7 @@ class Controller {
     const stage = this.stage;
     const drone = stage.drone;
 
+    this.applyLiveStations(W, H);
     const pose = this.currentTarget();
     this.applySky(pose.index, pose.p, time);
     // замеры плашек — до любых записей в DOM в этом кадре (без принудительной перекладки)
@@ -533,12 +621,28 @@ class Controller {
     // прерывание по самой прокрутке (страховка к событию abort)
     if (this.choreo.busy && Math.abs(this.ctx.getScroll().y - this.scrollAtStart) > 8) this.release();
 
+    // R3-2: большой скачок прокрутки (меню, резкий жест) — «телепорт»: дрон гаснет и проявляется уже на месте
+    const tr = this.transit.frame(this.ctx.getScroll().y, H, dt, this.choreo.busy || !this.started);
+    if (tr.reappeared) {
+      this.choreo.resetScrollVelocity();
+      this.attitude.reset(NaN);
+      drone.resetTrails?.();
+      this.trailOpacity = 0;
+      this.acc = [0, 0, 0];
+      this.avoidSnap = true;
+    }
+    if (tr.fast) this.avoidSnap = true;
+
     let f: ChoreoFrame | null = null;
     if (this.started && time >= this.startAt) {
       const holdRead = this.isPointerOverDrone() || (this.overlay?.hit(this.pointerPx.x, this.pointerPx.y) ?? false);
       f = this.choreo.update(time, { position: pose.position, yawDeg: pose.yawDeg, pitchDeg: pose.pitchDeg, rollDeg: pose.rollDeg }, { holdRead });
-      drone.root.visible = drone.hasModel;
+      drone.root.visible = drone.hasModel && !tr.hidden;
       this.onPhase(f.phase);
+    }
+    if (Math.abs(tr.scale - this.droneScale) > 1e-4) {
+      this.droneScale = tr.scale;
+      drone.root.scale.setScalar(Math.max(1e-3, tr.scale));
     }
 
     // ---- дрон
@@ -561,10 +665,17 @@ class Controller {
       this.yawExtra = damp(this.yawExtra, yawProj, 6, dt);
       const speed = Math.hypot(vel[0], vel[1], vel[2]);
       this.lookW = damp(this.lookW, f.phase === 'scroll' && speed < 0.6 ? 1 : f.phase === 'close' ? 0.35 : 0, 3, dt);
+      // R45: «взгляд» на точку страницы (узел орбиты навыков): ≤ 8° рыскания, ≤ 4° тангажа, λ 3; курсорный взгляд уступает
+      const look = this.lookPoint && f.phase === 'scroll' && !this.paused && !this.ctx.motion.reduced ? this.lookPoint : null;
+      const g = look ? gazeOffsets(look, stage.project(drone.root.position, { x: 0, y: 0 }), W, H) : { yawDeg: 0, pitchDeg: 0 };
+      this.lookYaw = damp(this.lookYaw, g.yawDeg, LOOK.lambda, dt);
+      this.lookPitch = damp(this.lookPitch, g.pitchDeg, LOOK.lambda, dt);
+      this.lookActive = damp(this.lookActive, look ? 1 : 0, LOOK.lambda, dt);
+      const cursorW = this.lookW * (1 - this.lookActive);
 
       const att = this.attitude.update(dt, vel, this.acc, {
-        baseYawDeg: f.baseYawDeg + this.yawExtra + this.pointerS.x * 7 * this.lookW,
-        basePitchDeg: f.basePitchDeg - this.pointerS.y * 4 * this.lookW,
+        baseYawDeg: f.baseYawDeg + this.yawExtra + this.pointerS.x * 7 * cursorW + this.lookYaw,
+        basePitchDeg: f.basePitchDeg - this.pointerS.y * 4 * cursorW + this.lookPitch,
         baseRollDeg: f.baseRollDeg + (f.phase === 'scroll' ? this.bankExtra(vel, f.baseYawDeg) : 0),
         wPOverride: f.wPOverride,
         yawMode: f.yawMode,
@@ -588,15 +699,17 @@ class Controller {
       drone.updateRotors(dt, lift, R.pusher.windmillRadPerSec + (R.pusher.cruiseRadPerSec - R.pusher.windmillRadPerSec) * share, R);
       // в витрине камера подвеса смотрит на модель проекта («снимает» её)
       const lookModel = this.show.escort > 0.5 && this.show.focus != null && f.phase === 'scroll';
-      const lookAt = lookModel ? this.screenToWorld(this.show.focus!.x, this.show.focus!.y, 6) : stage.camera.position;
-      drone.updateGimbal(dt, f.gimbalLook || lookModel, lookAt, V2.closeHold.gimbalLook.panLimitDeg, V2.closeHold.gimbalLook.tiltLimitDeg, V2.closeHold.gimbalLook.lambda);
+      const lookAt = look
+        ? this.screenToWorld(look.x, look.y, 6)
+        : lookModel ? this.screenToWorld(this.show.focus!.x, this.show.focus!.y, 6) : stage.camera.position;
+      drone.updateGimbal(dt, f.gimbalLook || lookModel || look != null, lookAt, V2.closeHold.gimbalLook.panLimitDeg, V2.closeHold.gimbalLook.tiltLimitDeg, V2.closeHold.gimbalLook.lambda);
 
       // концевые следы — только самолётный режим на скорости
       const T = V2.speedTrails;
       // и на каждом переходе секций/проектов, если дрон заметно движется (вираж со следом)
       const on = (att.wP > 0.6 && speed > 4) || (f.phase === 'scroll' && this.transitionW > 0.3 && speed > 1.2) ? 1 : 0;
       this.trailOpacity = damp(this.trailOpacity, on * T.maxOpacity, on ? 1 / T.fadeIn : 1 / T.fadeOut, dt);
-      drone.updateTrails(time, this.trailOpacity, T.lifetime);
+      if (!this.lite) drone.updateTrails(time, this.trailOpacity, T.lifetime);
 
       // поток облаков: вперёд к зрителю + против бокового движения дрона
       const fv0 = -vel[0] * 0.55;
@@ -616,7 +729,13 @@ class Controller {
     // ---- камера: лёгкая орбита по секциям + параллакс от курсора
     this.updateCamera(pose.position, pose.camera.orbitYawDeg + this.pointerS.x * 1.2, pose.camera.elevationDeg + this.pointerS.y * 0.8);
     stage.updateSkyBasis((W < H ? -1.5 : 0) + this.skyPitch, this.skyYaw, this.skyRoll);
+    // R42: мягкая тень дрона на облаках (в витрине — слабее: небо размыто и притемнено)
+    if (stage.setDroneShadow) {
+      const vis = drone.root.visible && drone.hasModel ? this.droneScale : 0;
+      stage.setDroneShadow(vis > 0.01 ? this.droneScreenRect() : null, vis * (1 - 0.6 * this.mood));
+    }
     stage.render();
+    this.updateScreenDrone(tr.hidden);
     // ---- HUD дрона на крупном плане и его габарит странице (кнопка «Вернуть» вне модели)
     this.updateDroneHud(f, dt);
 
@@ -711,7 +830,8 @@ class Controller {
     // крен «камеры неба» на развороте: до 5°, в сторону поворота
     this.skyRoll = damp(this.skyRoll, clamp(-rate * 0.45, -5, 5), 3, dt);
     const sky = this.stage.sky as Stage['sky'] & { setAltitude?: (a: number) => void; setHaze?: SkyHaze };
-    sky.setAltitude?.(this.skyAlt);
+    if (this.stage.setAltitude) this.stage.setAltitude(this.skyAlt);
+    else sky.setAltitude?.(this.skyAlt);
     const haze = this.show.haze * this.show.escort;
     if (sky.setHaze) {
       const L = this.lastSky;
@@ -725,7 +845,7 @@ class Controller {
   }
 
   /** Обход плашек: сдвиг позы, если экранный габарит дрона их задевает (сглаженно, с удержанием прежнего сдвига). */
-  private applyAvoid(pose: { position: V3 }, W: number, H: number, dt: number): void {
+  private applyAvoid(pose: { position: V3; from?: Station; to?: Station; e?: number }, W: number, H: number, dt: number): void {
     const drone = this.stage.drone;
     const rel: V3 = [pose.position[0] - CAM0[0], pose.position[1] - CAM0[1], pose.position[2] - CAM0[2]];
     const depth = -rel[2];
@@ -740,14 +860,24 @@ class Controller {
       void view;
       const obstacles: SRect[] = [{ left: 0, top: 0, right: W, bottom: HEADER_PX * 0.7 }, ...this.plateRects];
       for (const r of this.show.modelRects) obstacles.push(r);
-      // маленький и далёкий дрон (сопровождение) — не дальше 40 % окна; большой — не прыгает через весь экран
-      const res = avoidOffset({ x, y, hw, hh, view: { w: W, h: H }, obstacles, prev: this.avoidTarget, maxR: Math.min(W, H) * 0.45 });
+      // R3-2: и HUD-табы моделей («название · модель временная»)
+      for (const r of this.show.tabRects ?? []) obstacles.push(r);
+      // маленький и далёкий дрон (сопровождение) — не дальше 45 % окна; большой — не прыгает через весь экран
+      let res = avoidOffset({ x, y, hw, hh, view: { w: W, h: H }, obstacles, prev: this.avoidTarget, maxR: Math.min(W, H) * 0.45 });
+      // R3-9 (контакты): большая плашка по центру — рядом места нет; ищем по всему окну, иначе уменьшенный габарит
+      if (!res) res = avoidOffset({ x, y, hw, hh, view: { w: W, h: H }, obstacles, prev: null, maxR: Math.hypot(W, H) * 0.6, step: 32 });
+      if (!res) res = avoidOffset({ x, y, hw: hw * 0.6, hh: hh * 0.6, view: { w: W, h: H }, obstacles, prev: null, maxR: Math.hypot(W, H) * 0.6, step: 32, margin: 4 });
       target = res ?? { dx: 0, dy: 0 };
       this.avoidTarget = res;
-      this.avoid.dx = damp(this.avoid.dx, target.dx, 4, dt);
-      this.avoid.dy = damp(this.avoid.dy, target.dy, 4, dt);
-      pose.position[0] += this.avoid.dx / ppu;
-      pose.position[1] -= this.avoid.dy / ppu;
+      // быстрая прокрутка / после телепорта — сразу на свободное место (сглаживание давало «хвост» сквозь модель)
+      const snap = this.avoidSnap;
+      this.avoidSnap = false;
+      this.avoid.dx = snap ? target.dx : damp(this.avoid.dx, target.dx, 4, dt);
+      this.avoid.dy = snap ? target.dy : damp(this.avoid.dy, target.dy, 4, dt);
+      // R45: на станции страницы (центр орбит навыков) дрон стоит точно в слоте — обход гаснет по весу станции
+      const free = 1 - pinWeight(this.liveIds.has(pose.from?.id ?? ''), this.liveIds.has(pose.to?.id ?? ''), pose.e ?? 0);
+      pose.position[0] += (this.avoid.dx * free) / ppu;
+      pose.position[1] -= (this.avoid.dy * free) / ppu;
       return;
     }
     this.avoid.dx = damp(this.avoid.dx, 0, 4, dt);
@@ -755,6 +885,8 @@ class Controller {
   }
 
   private plateRects: SRect[] = [];
+  /** R3-2: в следующем кадре обхода — без сглаживания */
+  private avoidSnap = false;
 
   /** Видимые плашки текста (px окна) — один замер в начале кадра. */
   private readPlates(W: number, H: number): void {
@@ -799,6 +931,17 @@ class Controller {
     if (key === this.lastDroneRect) return;
     this.lastDroneRect = key;
     report('drone', close && rect ? { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top } : null);
+  }
+
+  /** R45: проекция дрона для страницы (SceneApi.droneScreen) — центр и размах, px окна. */
+  private updateScreenDrone(hidden: boolean): void {
+    const d = this.stage.drone;
+    if (!d.hasModel || !d.root.visible || hidden || !this.started) {
+      this.screenDrone = null;
+      return;
+    }
+    const c = this.stage.project(d.root.position, { x: 0, y: 0 });
+    this.screenDrone = { x: c.x, y: c.y, span: this.pxPerUnitAt(d.root.position) * d.span };
   }
 
   private qualitySummary(): { dpr: number; sky: number; skyEvery: number; fps: number } {
@@ -901,7 +1044,15 @@ class Controller {
   private adaptQuality(deltaMs: number, hidden: boolean): void {
     const g = this.governor;
     if (!g) return;
-    const q = g.frame(deltaMs, hidden);
+    let q = g.frame(deltaMs, hidden);
+    // R40: устойчиво низкий fps (только окно в фокусе): сразу нижняя ступень, а если и там медленно — статичный режим
+    const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+    const verdict = this.lowFps?.frame(deltaMs, hidden || !focused, g.exhausted) ?? 'ok';
+    if (verdict === 'to-bottom') q = g.toBottom() ?? q;
+    else if (verdict === 'static') {
+      this.fail(`low-fps: fps < 24 дольше 4 с на нижней ступени качества (dpr ${g.state.dpr}, небо ${g.state.skyScale}) — статичный режим`);
+      return;
+    }
     if (++this.qualityTick % 30 === 0) this.status.patch({ q: this.qualitySummary() });
     if (!q) return;
     if (this.stage.setQuality) this.stage.setQuality(q);

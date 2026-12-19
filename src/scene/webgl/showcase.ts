@@ -23,15 +23,18 @@ import {
   type BufferGeometry,
   CanvasTexture,
   Color,
+  DataTexture,
   DirectionalLight,
   Group,
   type Material,
   Matrix3,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   type MeshStandardMaterial,
   type Object3D,
   PerspectiveCamera,
+  PlaneGeometry,
   PMREMGenerator,
   Quaternion,
   Scene,
@@ -120,6 +123,8 @@ export interface Exhibit {
   materials: Material[];
   opacity: number;
   actions: ActionBind[];
+  /** R42: мягкая тень-подложка под собранной моделью (плоскость с радиальным градиентом, вне габарита и HUD) */
+  shadow: Mesh | null;
   /** кэш кадрирования: ключ — размеры области и окна */
   fit: { key: string; dA: number; dE: number; offA: [number, number]; offE: [number, number] } | null;
 }
@@ -177,7 +182,7 @@ export class ShowcaseRig {
     ex = {
       slug, url, temporary, state: url ? 'idle' : 'missing', pivot, holder, parts: [], nParts: 0, anchors: [], fitRadius: 1,
       boxA: [[-1, -1, -1], [1, 1, 1]], boxE: [[-1, -1, -1], [1, 1, 1]], ptsA: [], ptsE: [], excluded: [], yawOffset: 0, pitchOffset: 0, materials: [], opacity: 0,
-      actions: [], fit: null,
+      actions: [], fit: null, shadow: null,
     };
     this.exhibits.set(slug, ex);
     if (!url) this.onState(slug, 'missing', ex);
@@ -224,6 +229,7 @@ export class ShowcaseRig {
     ex.ptsE = [];
     ex.excluded = [];
     ex.fit = null;
+    if (ex.shadow) ex.shadow.visible = false;
     ex.pivot.visible = false;
     ex.state = 'idle';
     this.onState(slug, 'idle', ex);
@@ -335,6 +341,25 @@ export class ShowcaseRig {
     for (const a of ex.actions) this.applyAction(a, 0, 0);
     ex.holder.add(norm);
     ex.fit = null;
+    this.placeShadow(ex);
+  }
+
+  /** R42: тень-подложка — эллипс под низом собранной модели, по её габариту в плане (в осях опоры). */
+  private placeShadow(ex: Exhibit): void {
+    if (!ex.shadow) {
+      const mat = new MeshBasicMaterial({ map: shadowTexture(), color: SHADOW.color, transparent: true, depthWrite: false, opacity: 0, toneMapped: false });
+      ex.shadow = new Mesh(new PlaneGeometry(1, 1), mat);
+      ex.shadow.rotation.x = -Math.PI / 2;
+      ex.shadow.renderOrder = -1;
+      ex.shadow.name = 'contact_shadow';
+      ex.pivot.add(ex.shadow);
+    }
+    const [mn, mx] = ex.boxA;
+    const w = Math.max(0.5, (mx[0] - mn[0]) * SHADOW.spread);
+    const d = Math.max(0.5, (mx[2] - mn[2]) * SHADOW.spread);
+    ex.shadow.scale.set(w, d, 1);
+    ex.shadow.position.set((mn[0] + mx[0]) / 2 + SHADOW.shift * w, mn[1] - SHADOW.gap, (mn[2] + mx[2]) / 2);
+    ex.shadow.visible = true;
   }
 
   /** Связать дорожки действия с узлами и материалами модели (нет — дорожка пропускается). */
@@ -464,8 +489,8 @@ export class ShowcaseRig {
         n.position.addScaledVector(b.off[i]!, v);
         if (tr.kind === 'approach') {
           n.visible = approachVisible(v, b.hidden[i]!);
-          // плавно: первые 30 % подхода — проявление (не «выскакивает» у края рамки)
-          const f = b.hidden[i] ? Math.min(1, v / 0.3) : 1;
+          // плавно: первые 40 % подхода — проявление (не «выскакивает» у края рамки), так же — гаснет на уходе
+          const f = b.hidden[i] ? Math.min(1, v / 0.4) : 1;
           for (const m of b.fade[i] ?? []) m.userData.fade = f * f * (3 - 2 * f);
         }
       } else if (tr.kind === 'rotate') {
@@ -546,6 +571,8 @@ export class ShowcaseRig {
     // проявление (материалы с install() в прозрачном проходе, глубина пишется — перекрытия верные)
     const op = st.opacity;
     for (const m of ex.materials) m.opacity = ((m.userData.baseOpacity as number) ?? 1) * op * ((m.userData.fade as number | undefined) ?? 1);
+    // R42: тень-подложка слабеет на разлёте (части поднимаются) и при взгляде сверху
+    if (ex.shadow) (ex.shadow.material as MeshBasicMaterial).opacity = shadowOpacity(op, ke, pitch);
     ex.pivot.updateMatrixWorld(true);
   }
 
@@ -609,7 +636,13 @@ export class ShowcaseRig {
     for (const ex of this.exhibits.values()) {
       disposeTree(ex.holder);
       for (const a of ex.actions) a.screen?.tex.dispose();
+      if (ex.shadow) {
+        ex.shadow.geometry.dispose();
+        (ex.shadow.material as MeshBasicMaterial).dispose();
+      }
     }
+    shadowTex?.dispose();
+    shadowTex = null;
     this.exhibits.clear();
     this.env?.dispose();
   }
@@ -654,6 +687,48 @@ export function meshCorners(root: Object3D, skip: readonly Object3D[] = []): V3[
   return out;
 }
 
+/** R42: тень-подложка моделей витрины. */
+export const SHADOW = {
+  /** цвет — ink дизайн-токенов (#0B1E6B): тень «в палитре», не серая */
+  color: 0x0b1e6b,
+  /** сила в собранном виде */
+  opacity: 0.34,
+  /** эллипс шире габарита в плане */
+  spread: 1.35,
+  /** ниже низа модели (доля радиуса) */
+  gap: 0.015,
+  /** сдвиг вправо (свет слева), доля ширины */
+  shift: 0.06,
+};
+
+/** Сила тени-подложки: видимость модели op, разлёт ke 0…1, наклон pitch° (сверху тень под моделью не видна). */
+export function shadowOpacity(op: number, ke: number, pitchDeg: number): number {
+  const top = Math.max(0, Math.min(1, (pitchDeg - 35) / 25));
+  return SHADOW.opacity * Math.max(0, Math.min(1, op)) * (1 - 0.55 * Math.max(0, Math.min(1, ke))) * (1 - 0.6 * top);
+}
+
+let shadowTex: DataTexture | null = null;
+/** Радиальный градиент (гаусс) 64×64 — альфа; цвет задаёт материал. Одна текстура на все модели. */
+function shadowTexture(): DataTexture {
+  if (shadowTex) return shadowTex;
+  const N = 64;
+  const px = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const u = (x + 0.5) / N * 2 - 1;
+      const v = (y + 0.5) / N * 2 - 1;
+      const r2 = u * u + v * v;
+      const a = r2 >= 1 ? 0 : Math.exp(-r2 * 3.2) * (1 - r2) ** 1.5;
+      const i = (y * N + x) * 4;
+      px[i] = px[i + 1] = px[i + 2] = 255;
+      px[i + 3] = Math.round(a * 255);
+    }
+  }
+  shadowTex = new DataTexture(px, N, N);
+  shadowTex.needsUpdate = true;
+  return shadowTex;
+}
+
 /** Запас разнесённого вида под подписи (доли области модели): подписи выносятся за рамку. */
 export const EXPLODED_FIT = { w: 0.9, h: 0.88 };
 
@@ -665,6 +740,8 @@ export const APPROACH_FIT = {
   sizeOfModel: 0.4,
   /** рамка: экранный габарит собранной модели + поле (доля большей стороны рамки) — как уголки HUD с отступом */
   margin: 0.1,
+  /** раунд 3 (R3-3): над моделью поля нет — там HUD-таб «название · модель временная»; палец его не закрывает */
+  marginTop: 0,
   /** ракурсы действия (наклон, поворот °; к ним — extras.view модели): действие идёт в конце пина (q ≥ 0,6) */
   views: [[30, 20], [27, 30], [24, 40]] as Array<[number, number]>,
   /** путь подхода не короче этой доли исходного */
@@ -688,7 +765,8 @@ export function fitApproach(ex: Exhibit, b: ActionBind, i: number, norm: Object3
   const frames = views.map(([p, y]) => {
     const r = boundsOf(rotateYXZ(boxCorners(ex.boxA[0], ex.boxA[1]), p, y, 0).map(([x, yy]) => ({ x, y: yy })));
     const m = F.margin * Math.max(r.right - r.left, r.bottom - r.top);
-    return { left: r.left - m, right: r.right + m, top: r.top - m, bottom: r.bottom + m };
+    // оси Y вверх: bottom (max y) — визуальный верх модели
+    return { left: r.left - m, right: r.right + m, top: r.top - m, bottom: r.bottom + F.marginTop * Math.max(r.right - r.left, r.bottom - r.top) };
   });
   const wasVisible = n.visible;
   n.visible = true;

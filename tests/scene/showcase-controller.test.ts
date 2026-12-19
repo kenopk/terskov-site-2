@@ -16,6 +16,7 @@ import { mountFull } from '../../src/scene/controller.ts';
 import { StatusBoard } from '../../src/scene/status.ts';
 import { DroneRig } from '../../src/scene/webgl/drone.ts';
 import type { OverlayPass, Stage } from '../../src/scene/webgl/stage.ts';
+import { modelBytesCache } from '../../src/scene/webgl/load-model.ts';
 import { projectModelJson } from './helpers/project-model.ts';
 
 const W = 1440;
@@ -89,6 +90,7 @@ function makeEnv(opts: { droneOk?: boolean } = {}) {
   const listeners = new Map<string, Set<(d: unknown) => void>>();
   const exhibits: Array<[string, ExhibitState]> = [];
   const states: string[] = [];
+  const fetches: string[] = [];
   let scrollY = 0;
   let lang: 'ru' | 'en' = 'ru';
   // rect-заглушки считаются от этой прокрутки — window.scrollY должен совпадать (контроллер меряет по нему)
@@ -133,8 +135,11 @@ function makeEnv(opts: { droneOk?: boolean } = {}) {
     mkItem('flight-controller', 2, null),
   ];
 
+  // кэш байтов моделей (R3-4) — модульный; каждый тест со своим «сервером»
+  modelBytesCache().clear();
   vi.stubGlobal('fetch', async (u: string) => {
     const url = String(u);
+    fetches.push(url);
     if (url.includes('drone')) return opts.droneOk === false ? new Response('', { status: 404 }) : new Response(glb, { headers: { 'Content-Length': String(glb.length) } });
     if (url.includes('ter-1')) return new Response(projectText);
     return new Response('', { status: 404 });
@@ -186,7 +191,7 @@ function makeEnv(opts: { droneOk?: boolean } = {}) {
   };
   const emit = <K extends keyof SceneEvents>(type: K, d: SceneEvents[K]) => listeners.get(type)?.forEach((fn) => fn(d));
   return {
-    ctx, run, emit, items, exhibits, states, layer,
+    ctx, run, emit, items, exhibits, states, layer, fetches,
     setScroll: (y: number) => { scrollY = y; },
     setLang: (l: 'ru' | 'en') => { lang = l; },
     pinY: (i: number, q: number) => firstTop + i * TRACK_H + q * (TRACK_H - H),

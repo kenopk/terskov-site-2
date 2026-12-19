@@ -107,6 +107,11 @@ uniform vec2 uTan;
 uniform vec2 uFlow;
 // высота над облаками (R33): 1 — как в hero, меньше — ближе к кромке облаков (масштаб глубины плиты)
 uniform float uAlt;
+// R40: шагов марша облаков (≤ 48; профиль lite — меньше). По умолчанию — STEPS.
+uniform float uSteps;
+// R42: тень дрона на облаках — центр на плоскости верха облаков (x, z неба) и радиусы по x и z; сила (0 — нет)
+uniform vec4 uShadow;
+uniform float uShadowK;
 
 in vec2 vNdc;
 out vec4 fragColor;
@@ -164,13 +169,14 @@ void main() {
     if (tEnter < T_MAX) {
       // облака — карта высот; марш без случайного сдвига, мягкая граница, закон Бугера
       float tExit = min(slabBottom / ne, T_MAX * 1.2);
-      float dt = (tExit - tEnter) / float(STEPS);
+      float steps = clamp(uSteps, 6.0, 48.0);
+      float dt = (tExit - tEnter) / steps;
       float thick = slabBottom - slabTop;
       float acc = 0.0;
       vec3 sum = vec3(0.0);
       float t = tEnter + dt * 0.5;
       for (int i = 0; i < 48; i++) {
-        if (i >= STEPS || acc > 0.97) break;
+        if (float(i) >= steps || acc > 0.97) break;
         vec2 q = (rd.xz * t - uFlow) * CLOUD_SCALE;
         int oct = t < 16.0 ? 4 : 3;
         vec2 w = q + 0.3 * vec2(noise(q * 0.4 + vec2(7.1, 0.0)), noise(q * 0.4 + vec2(0.0, 3.7)));
@@ -195,6 +201,12 @@ void main() {
       }
       float fade = 1.0 - smoothstep(T_MAX * 0.55, T_MAX, tEnter);
       col = mix(col, col * (1.0 - acc) + sum, fade);
+      // R42: мягкая тень дрона на облаках (солнце слева — тень правее); эллипс в плоскости облаков
+      if (uShadowK > 0.001) {
+        vec2 d = (rd.xz * tEnter - uShadow.xy) / uShadow.zw;
+        float sh = uShadowK * exp(-dot(d, d)) * (0.35 + 0.65 * clamp(acc * 1.3, 0.0, 1.0)) * fade;
+        col = mix(col, col * vec3(0.6, 0.65, 0.8), clamp(sh, 0.0, 0.6));
+      }
     }
   }
   // ореол и диск солнца

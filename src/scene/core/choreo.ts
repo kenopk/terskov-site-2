@@ -121,6 +121,12 @@ export class Choreographer {
     this.approachChain = this.buildApproach();
   }
 
+  /** Раунд 3 (R3-2): после «телепорта» дрона — скорость позы по прокрутке с нуля (без рывка крена и следов). */
+  resetScrollVelocity(): void {
+    this.lastTarget = null;
+    this.scrollVel = [0, 0, 0];
+  }
+
   get currentPhase(): Phase {
     return this.phase;
   }

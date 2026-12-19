@@ -12,7 +12,7 @@ import { probeWebGL2, StatusBoard, type SceneStatus } from '../../src/scene/stat
 const desk: ModeEnv = { webgl: { ok: true }, reducedMotion: false, width: 1920, pointerFine: true, deviceMemory: 8, cores: 8, force: null, override: null };
 
 describe('decideMode: условия', () => {
-  const cases: Array<[string, Partial<ModeEnv>, { mode: string; reason: string; quality?: string; canEnableMotion?: boolean }]> = [
+  const cases: Array<[string, Partial<ModeEnv>, { mode: string; reason: string; quality?: string; canEnableMotion?: boolean; profile?: string }]> = [
     ['десктоп с WebGL2', {}, { mode: 'full', reason: 'ok', quality: 'high' }],
     ['нет WebGL2 (API нет)', { webgl: { ok: false, details: 'no-api' } }, { mode: 'static', reason: 'no-webgl2' }],
     ['нет WebGL2 даже с ?scene=full', { webgl: { ok: false }, force: 'full' }, { mode: 'static', reason: 'no-webgl2' }],
@@ -21,11 +21,16 @@ describe('decideMode: условия', () => {
     ['посетитель выключил анимацию', { override: 'off' }, { mode: 'static', reason: 'user-off', canEnableMotion: false }],
     ['?scene=static', { force: 'static' }, { mode: 'static', reason: 'forced-static' }],
     ['?scene=full при reduced motion', { reducedMotion: true, force: 'full' }, { mode: 'full', reason: 'forced-full' }],
-    ['телефон', { width: 390, pointerFine: false }, { mode: 'static', reason: 'mobile' }],
+    ['телефон — полная, профиль lite (R40)', { width: 390, pointerFine: false }, { mode: 'full', reason: 'ok', profile: 'lite' }],
+    ['планшет 834 в портрете — полная, lite', { width: 834, pointerFine: false, deviceMemory: 4, cores: 8 }, { mode: 'full', reason: 'ok', profile: 'lite' }],
+    ['узкое окно с мышью 800 px — полная, lite', { width: 800, pointerFine: true }, { mode: 'full', reason: 'ok', profile: 'lite' }],
+    ['десктоп — профиль desktop', {}, { mode: 'full', reason: 'ok', profile: 'desktop' }],
+    ['телефон с reduced motion — статичный с кнопкой', { width: 390, pointerFine: false, reducedMotion: true }, { mode: 'static', reason: 'reduced-motion', canEnableMotion: true }],
+    ['телефон без WebGL2 — статичный', { width: 390, pointerFine: false, webgl: { ok: false } }, { mode: 'static', reason: 'no-webgl2' }],
     ['узкое окно с мышью 900 px — полная', { width: 960, pointerFine: true }, { mode: 'full', reason: 'ok' }],
     ['слабый ноутбук (4 ГБ, 2 ядра) — полная, low', { deviceMemory: 4, cores: 2 }, { mode: 'full', reason: 'ok', quality: 'low' }],
     ['WebGL с performance caveat — полная, low', { webgl: { ok: true, caveat: true } }, { mode: 'full', reason: 'ok', quality: 'low' }],
-    ['слабый планшет', { pointerFine: false, width: 1180, deviceMemory: 2 }, { mode: 'static', reason: 'low-end-touch' }],
+    ['слабый планшет — полная, low, lite (статичный — только по fps)', { pointerFine: false, width: 1180, deviceMemory: 2 }, { mode: 'full', reason: 'ok', quality: 'low', profile: 'lite' }],
     ['обычный планшет — полная', { pointerFine: false, width: 1180, deviceMemory: 4, cores: 8 }, { mode: 'full', reason: 'ok', quality: 'low' }],
   ];
   for (const [name, env, want] of cases) {
@@ -35,6 +40,7 @@ describe('decideMode: условия', () => {
       expect(d.reason).toBe(want.reason);
       if (want.quality) expect(d.quality).toBe(want.quality);
       if (want.canEnableMotion != null) expect(d.canEnableMotion).toBe(want.canEnableMotion);
+      if (want.profile) expect(d.profile).toBe(want.profile);
       expect(d.details.length).toBeGreaterThan(3);
     });
   }

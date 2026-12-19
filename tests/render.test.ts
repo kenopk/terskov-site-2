@@ -68,12 +68,11 @@ describe('renderPage: главная', () => {
     expect(data.drone.model.src).toBe('assets/models/drone.glb');
   });
 
-  it('витрина: секция на каждый featured-проект, ниже — компактный индекс всех проектов и ссылка на страницу', () => {
+  it('витрина: секция на каждый featured-проект, ниже — лента всех проектов (R41) и ссылка на страницу', () => {
     const exhibits = [...doc.querySelectorAll('#projects [data-exhibit]')].map((el) => el.getAttribute('data-exhibit'));
     expect(exhibits).toEqual(['one-repo', 'many']);
-    const index = [...doc.querySelectorAll('#projects .projects--compact [data-project]')];
-    expect(index.map((li) => li.getAttribute('data-project'))).toEqual(['one-repo', 'many', 'no-repo', 'xss']);
-    expect(index.every((li) => li.id.startsWith('index-') && !li.querySelector('.project__summary'))).toBe(true);
+    const index = [...doc.querySelectorAll('#projects [data-ribbon-track] .ribbon__card')];
+    expect(index.map((li) => li.getAttribute('data-slug'))).toEqual(['one-repo', 'many', 'no-repo', 'xss']);
     expect(doc.querySelector('#projects a[data-route="projects"]')?.getAttribute('href')).toBe('/repo/ru/projects/');
     // id без повторов (якоря fact70 ведут на секцию-витрину project-<slug>)
     const ids = [...doc.querySelectorAll('[id]')].map((e) => e.id);
@@ -202,7 +201,8 @@ describe('главная v3: первый экран, выноски, плашк
   it('секции на плашках, стороны чередуются (R9)', () => {
     const doc = parse(renderPage(ctx()));
     const side = (id: string) => doc.querySelector(`#${id}`)?.getAttribute('data-text');
-    expect([side('fact70'), side('skills'), side('experience'), side('education'), side('contacts')]).toEqual(['left', 'right', 'left', 'right', 'center']);
+    // R45: навыки — дрон в центре орбит, заголовок слева (исключение из чередования)
+    expect([side('fact70'), side('skills'), side('experience'), side('education'), side('contacts')]).toEqual(['left', 'left', 'left', 'right', 'center']);
     expect(doc.querySelectorAll('main .plate .plate__bg[aria-hidden="true"]').length).toBeGreaterThanOrEqual(7);
   });
 
@@ -243,8 +243,8 @@ describe('превью-сборка (артефакт)', () => {
     for (const u of refs) expect(u, u).toMatch(/^\.\//);
   });
 
-  it('все проекты — компактный индекс на месте (заголовок без ссылки); «Авторы» — панель в подвале', () => {
-    expect(doc.querySelectorAll('.projects--compact .project:not([hidden])').length).toBe(4);
+  it('все проекты — лента на месте (заголовок без ссылки); «Авторы» — панель в подвале', () => {
+    expect(doc.querySelectorAll('.ribbon__card').length).toBe(4);
     expect(doc.querySelector('.showcase__index-title a')).toBeNull();
     expect(doc.querySelector('#credits-panel')).not.toBeNull();
     expect(doc.querySelector('button[aria-controls="credits-panel"]')).not.toBeNull();

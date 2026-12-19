@@ -43,7 +43,7 @@ export const PALETTE = {
   // ---- R36 «действие устройства»: материалы, которые зажигает сцена. В файле emissiveStrength = 0
   // (KHR_materials_emissive_strength → в Three.js emissiveIntensity = 0), цвет свечения уже задан;
   // glow — подсказка сцене: рекомендуемая интенсивность во время действия.
-  finger: { hex: '#ebe6df', metallic: 0, roughness: 0.78 }, // стилизованный палец: светлый матовый «клей»
+  print_ridge: { hex: '#ff6a1f', metallic: 0, roughness: 0.4, emissive: '#ff4f00', doubleSided: true }, // гребни «отпечатка» (узел finger): светятся всегда, HUD-оранжевый
   sensor_glow: { hex: '#c9d6df', metallic: 0, roughness: 0.32, emissive: '#3fb8ff', emissiveStrength: 0, glow: 3 }, // световод вокруг сенсора
   lock_led: { hex: '#dfeee2', metallic: 0, roughness: 0.18, emissive: '#2bff6a', emissiveStrength: 0, glow: 4 }, // светодиод «замок открыт»
   led_glow: { hex: '#dfeee2', metallic: 0, roughness: 0.18, emissive: '#2bff6a', emissiveStrength: 0, glow: 4 }, // светодиод считывателя
@@ -57,6 +57,7 @@ export function gltfMaterials(used) {
     const m = { name, baseColor: [...lin(p.hex), 1], metallic: p.metallic, roughness: p.roughness };
     if (p.emissive) m.emissive = lin(p.emissive);
     if (p.emissiveStrength !== undefined) m.emissiveStrength = p.emissiveStrength;
+    if (p.doubleSided) m.doubleSided = true;
     if (p.glow !== undefined) m.extras = { glow: { color: p.emissive, intensity: p.glow, note: 'в файле интенсивность 0; сцена зажигает во время действия (R36)' } };
     return m;
   });

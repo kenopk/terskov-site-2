@@ -22,6 +22,7 @@ import { type Preloader, startPreloader } from './client/preloader.ts';
 import { armReveals, flowLines, heroEntrance, initReveals } from './client/reveal.ts';
 import { initMotionControls, readMotionPrefs } from './client/motion-prefs.ts';
 import type { SceneApi, SceneContext, SceneEvents, SceneModule } from './client/scene-contract.ts';
+import { SKILLS_ORBIT_QUERY, initLower } from './client/lower.ts';
 import { initShowcase } from './client/showcase.ts';
 import { initScroll } from './client/scroll.ts';
 import { readSiteData } from './client/site-data.ts';
@@ -116,6 +117,11 @@ function boot() {
 
   // R31: «Включить анимацию» / «Пауза анимации»
   let sceneApi: SceneApi | null = null;
+  // С-ФС29: наведение на узел орбиты навыков — дрон «смотрит» на него (метод сцены или событие)
+  const droneLook = (p: { x: number; y: number } | null) => {
+    if (sceneApi?.lookAt && sceneApi.lookAway) { if (p) sceneApi.lookAt(p.x, p.y); else sceneApi.lookAway(); }
+    else events.emit('dronelook', p);
+  };
   let paused = motionPrefs.paused && !reduced;
   let remount: (() => void) | null = null;
   initMotionControls({
@@ -161,6 +167,8 @@ function boot() {
     drone?.handover();
     scroll.start();
     heroEntrance(reduced);
+    // нижние секции (R41): до initReveals — орбиты и маршрут сами ведут свои бирки и карточки
+    initLower({ reduced, fine, look: droneLook });
     initReveals({ order: d.sections, reduced });
     events.emit('handover', h);
     return h;
@@ -216,8 +224,12 @@ function boot() {
       droneSlot: document.querySelector<HTMLElement>('[data-drone-slot]')!,
       sections,
       droneX: Object.fromEntries(Object.entries(SECTION_LAYOUT).map(([k, v]) => [k, v.droneX])) as SceneContext['layout']['droneX'],
-      // v4: плашки текста — дрон их обходит (сцена меряет rect в тике; набор плашек на странице постоянен)
-      plates: [...document.querySelectorAll<HTMLElement>('[data-plate]')],
+      // v4: плашки текста — дрон их обходит (сцена меряет rect в тике; набор плашек на странице постоянен).
+      // Орбиты навыков: бирки вокруг дрона — не плашка для обхода (станция в центре, С-ФС27); на узком экране —
+      // и кнопки героя (С-ФС25), чтобы дрон в покое не вставал на них.
+      plates: platesForScene(),
+      // v6 (С-ФС27): станция дрона в навыках — центр орбит (слот в липком кадре; в режиме списка — в мини-приборе)
+      droneStations: stationsForScene(),
     },
     showcase: { items: showcase.items },
     callouts: { root: drone.root, items: drone.items, setMode: drone.setMode },
@@ -282,6 +294,20 @@ function boot() {
     drone.reset();
     void mount({ ...ctx, motion: { ...ctx.motion, reduced: false, paused: false } });
   };
+}
+
+function platesForScene(): HTMLElement[] {
+  const orbit = matchMedia(SKILLS_ORBIT_QUERY).matches;
+  const plates = [...document.querySelectorAll<HTMLElement>('[data-plate]')]
+    .filter((el) => !(orbit && el.classList.contains('skills-orbit__groups')));
+  const caption = document.querySelector<HTMLElement>('[data-drone-caption]');
+  if (caption && matchMedia('(max-width: 1023.98px)').matches) plates.push(caption);
+  return plates;
+}
+
+function stationsForScene(): SceneContext['layout']['droneStations'] {
+  const skills = document.querySelector<HTMLElement>('[data-drone-station="skills"]');
+  return skills ? { skills } : {};
 }
 
 /** Превью-артефакт: «Авторы» — панель в подвале (все проекты — компактный индекс на главной). */

@@ -26,6 +26,12 @@ export const UI_KEYS = [
   'repo', 'motionEnable', 'motionPause',
   // раунд 1 (QA B10): подпись кнопки паузы, когда анимация стоит
   'motionResume',
+  // нижние секции v4 (R41, docs/copy/lower-sections.json): маршрут, лента «Все проекты», каналы связи
+  'now', 'nowSr', 'detailsMore', 'detailsLess', 'detailsAria', 'routeExperienceAria', 'routeEducationAria',
+  'ribbonTrackAria', 'ribbonPrev', 'ribbonNext', 'ribbonCardPos', 'ribbonToModel', 'ribbonNoModel', 'repoAria',
+  'channelsAria', 'mailtoHint', 'resumePdfAria',
+  // лицензии в составе сайта (заявка исследователя Л2)
+  'creditsFiles',
 ] as const;
 export type UiKey = (typeof UI_KEYS)[number];
 
@@ -126,7 +132,17 @@ const entrySchema = z.strictObject({
   title: localized,
   period: localized.nullable().default(null),
   items: z.array(localized).default([]),
+  /** Веха маршрута (R41): короткая дата крупно у вехи, aria-hidden (та же дата есть в period); null — веха без подписи */
+  marker: localized.nullable().default(null),
+  /** Текущая роль: метка «сейчас» и кольца у вехи */
+  current: z.boolean().default(false),
+  /** Короткие теги вместо пунктов (R41): ряды «подпись + чипы»; пункты items остаются под «Подробнее» */
+  tags: z.array(z.strictObject({ label: localized, items: z.array(localized).min(1) })).default([]),
 });
+
+/** Орбита навыков (R45): внутренняя — код, внешняя — железо. */
+export const ORBITS = ['inner', 'outer'] as const;
+export type Orbit = (typeof ORBITS)[number];
 
 const sectionSchema = z.strictObject({
   id: z.enum(SECTION_IDS),
@@ -135,8 +151,20 @@ const sectionSchema = z.strictObject({
   items: z.array(localized).default([]),
   /** Организация над записями (опыт) */
   org: localized.nullable().default(null),
-  /** Группы «подпись — строка» (навыки) */
-  groups: z.array(z.strictObject({ label: localized, value: localized })).default([]),
+  /**
+   * Группы «подпись — строка» (навыки). R41/R45: orbit — на какой орбите узел (нет — по порядку: первые три
+   * внутренние), chips — короткие части значения (нет — делим value по запятым, если на обоих языках поровну).
+   */
+  groups: z.array(z.strictObject({
+    /** Ключ узла орбиты (раскладка — src/shared/lower-layout.ts → SKILL_NODES) */
+    id: z.string().regex(/^[a-z0-9-]+$/).optional(),
+    label: localized,
+    value: localized,
+    orbit: z.enum(ORBITS).optional(),
+    chips: z.array(localized).min(1).optional(),
+  })).default([]),
+  /** Подписи орбит навыков (заголовки колонок в режиме списка 768–1279) */
+  orbitLabel: z.strictObject({ inner: localized, outer: localized }).nullable().default(null),
   /** Должности или места учёбы (опыт, образование) */
   entries: z.array(entrySchema).default([]),
   /** Якоря на строки проектов (fact70 → ter-1, BSync); project — slug проекта с главной */

@@ -1,5 +1,6 @@
 // Временная модель: круглый ёмкостный сенсор отпечатка + маленькая плата МК, соединённые гибким шлейфом.
 import * as THREE from 'three';
+import { fingerprintPattern } from './fingerprint-pattern.mjs';
 import { Model, board, putBoard, put, putPassives, silkRect, qfn, usb, tact, crystal, shieldModule, ribbon, merge, place, at, box, rbox, lathe, v3, deg } from '../pcb-kit.mjs';
 
 export function fingerprintLogin() {
@@ -103,47 +104,41 @@ export function fingerprintLogin() {
   // золотые контакты на концах шлейфа
   cable.add('gold', merge([place(box(1.6, 0.05, 5.2), at(fx - 2.4 + 0.2, 1.1, fz))]));
 
-  // ================= стилизованный палец (R36, правка N1 раунда 2): обтекаемая «капсула», не анатомия; только
-  // концевая фаланга, основание срезано мягким куполом. Соразмерен сенсору: ширина подушечки ≈ 1,3 × Ø стекла
-  // (20,4 мм → 26,5 мм), видимая длина ≈ 40 мм (было: целый палец 118 мм через пол-экрана). Начало узла — точка
-  // касания подушечкой; в покое — над сенсором и чуть левее (≈ 17 мм от стекла, внутри габарита модели + 30 %).
+  // ================= «отпечаток» вместо пальца (раунд 3, правка 3): плоский папиллярный рисунок, сгенерированный кодом
+  // (поле фазы витков ядра + дуг основания → гребни cos(2πφ/шаг) > порог, обрезка по контуру подушечки, минуции —
+  // разрывы гребней). Светящиеся оранжевые линии (HUD), без подложки; лежит на стекле по его куполу. Подушечка
+  // 15,5 × 18,6 мм — внутри стекла Ø 20,4 мм (0,91 × Ø). Начало узла — точка касания (центр стекла); в покое рисунок
+  // висит над стеклом на 9 мм и «печатается» на него вертикально (старт внутри рамки HUD собранной модели).
   {
-    const GLASS_D = 2 * 10.2; // Ø стекла сенсора (см. sensor_glass)
-    const W = 1.3 * GLASS_D; // ширина подушечки
-    const L = 40; // видимая длина фаланги
-    const FLAT = 0.74; // приплюснут по толщине (подушечка), ниже силуэт над сенсором
-    const tipR = W / 2;
-    const Rf = (t) => tipR + 1.1 * Math.min(1, t / 26) - 0.18 * Math.exp(-(((t - 25) / 3.2) ** 2)); // мягкая складка у сустава
-    const capH = 5; // мягкий купол среза
-    const prof = [];
-    for (let i = 0; i <= 12; i++) {
-      const a = (i / 12) * (Math.PI / 2);
-      prof.push([tipR * Math.sin(a), tipR - tipR * Math.cos(a)]);
-    }
-    for (let t = tipR + 1.5; t <= L - capH; t += 1.5) prof.push([Rf(t), t]);
-    for (let i = 1; i <= 8; i++) {
-      const a = (i / 8) * (Math.PI / 2);
-      prof.push([Rf(L - capH) * Math.cos(a), L - capH + capH * Math.sin(a)]);
-    }
-    const fg = lathe(prof, 48);
-    fg.scale(FLAT, 1, 1);
-    const tilt = deg(13);
-    // ось пальца (+Y лейта) → от кончика к основанию: влево (−X) и вверх
-    const M = new THREE.Matrix4().makeRotationZ(Math.PI / 2 - tilt);
-    // точка касания = самая нижняя точка повёрнутого пальца (подушечка), чтобы он лёг на стекло, а не врезался
-    const pos0 = fg.clone().applyMatrix4(M).getAttribute('position');
-    const contactLocal = v3(0, Infinity, 0);
-    for (let i = 0; i < pos0.count; i++) if (pos0.getY(i) < contactLocal.y) contactLocal.set(pos0.getX(i), pos0.getY(i), 0);
+    const GLASS_R = 9.95; // рабочий радиус купола стекла (см. sensor_glass)
+    const glassY = (r) => 6.7 - (0.1 * Math.min(r, GLASS_R)) / GLASS_R; // верх стекла: 6,70 в центре → 6,60 у края
     const contact = v3(SX, 6.72, SZ); // центр стекла
-    const rest = v3(-8, 14, 4); // смещение покоя от точки касания, мм
-    const pos = contact.clone().add(rest).sub(contactLocal);
-    M.premultiply(at(pos.x, pos.y, pos.z));
+    const rest = v3(0, 9, 0); // смещение покоя от точки касания, мм
+    const yaw = deg(-14); // ось подушечки чуть повёрнута — естественнее, чем строго по оси датчика
+    const cs = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    const tris = fingerprintPattern();
+    const pos = new Float32Array(tris.length * 9);
+    let k = 0;
+    for (const tri of tris) {
+      // u — поперёк пальца (+X), v — к кончику (−Z)
+      const p3 = tri.map(([u, v]) => {
+        const x = u * cs + v * sn;
+        const z = u * sn - v * cs;
+        return [SX + x + rest.x, glassY(Math.hypot(x, z)) + 0.05 + rest.y, SZ + z + rest.z];
+      });
+      // лицом вверх (+Y): (b − a) × (c − a) по Y > 0
+      const ny = (p3[1][2] - p3[0][2]) * (p3[2][0] - p3[0][0]) - (p3[1][0] - p3[0][0]) * (p3[2][2] - p3[0][2]);
+      for (const q of ny >= 0 ? p3 : [p3[0], p3[2], p3[1]]) for (const c of q) pos[k++] = c;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const finger = m.part('finger', 'extras', null, 0, {}, {
       pivot: contact.clone().add(rest).toArray(),
       bounds: false,
-      action: { type: 'approach', target: contact.toArray(), hidden: true, note: 'подушечка пальца касается стекла сенсора; вне действия узел скрыт' },
+      action: { type: 'approach', target: contact.toArray(), hidden: true, note: 'папиллярный рисунок ложится на стекло сенсора; вне действия узел скрыт' },
     });
-    finger.add('finger', fg, M, 60);
+    finger.add('print_ridge', g, null, 10);
   }
   m.demo = {
     note: 'R36: сценарий действия, секунды от начала фазы turn',

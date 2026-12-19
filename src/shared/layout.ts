@@ -18,7 +18,8 @@ export const SECTION_LAYOUT: Record<SectionId, SectionLayout> = {
   hero: { text: 'left', droneX: 0 },
   fact70: { text: 'left', droneX: 1 },
   projects: { text: 'wide', droneX: 1 },
-  skills: { text: 'right', droneX: -1 },
+  // R45: навыки — дрон в центре орбит (исключение из чередования R9, как у героя и контактов); заголовок слева сверху
+  skills: { text: 'left', droneX: 0 },
   experience: { text: 'left', droneX: 1 },
   education: { text: 'right', droneX: -1 },
   contacts: { text: 'center', droneX: 0 },

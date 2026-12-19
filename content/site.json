@@ -34,8 +34,8 @@
         "en": "Credits and licenses · Aleksandr Terskov"
       },
       "description": {
-        "ru": "Источники и лицензии фотографии, модели дрона, шрифтов и библиотек этого сайта.",
-        "en": "Sources and licenses for this site's photo, drone model, fonts and libraries."
+        "ru": "Источники и лицензии фона, 3D-моделей, шрифтов и библиотек этого сайта.",
+        "en": "Sources and licenses for this site's background, 3D models, fonts and libraries."
       }
     }
   },
@@ -125,6 +125,7 @@
       "items": [],
       "groups": [
         {
+          "id": "languages",
           "label": {
             "ru": "Языки",
             "en": "Languages"
@@ -132,9 +133,25 @@
           "value": {
             "ru": "C, C++, ассемблер",
             "en": "C, C++, assembly"
-          }
+          },
+          "orbit": "inner",
+          "chips": [
+            {
+              "ru": "C",
+              "en": "C"
+            },
+            {
+              "ru": "C++",
+              "en": "C++"
+            },
+            {
+              "ru": "ассемблер",
+              "en": "assembly"
+            }
+          ]
         },
         {
+          "id": "platforms",
           "label": {
             "ru": "Платформы",
             "en": "Platforms"
@@ -142,9 +159,21 @@
           "value": {
             "ru": "ESP32, STM32",
             "en": "ESP32, STM32"
-          }
+          },
+          "orbit": "inner",
+          "chips": [
+            {
+              "ru": "ESP32",
+              "en": "ESP32"
+            },
+            {
+              "ru": "STM32",
+              "en": "STM32"
+            }
+          ]
         },
         {
+          "id": "pcb",
           "label": {
             "ru": "Печатные платы",
             "en": "PCB design"
@@ -152,9 +181,21 @@
           "value": {
             "ru": "EasyEDA; осваиваю Altium Designer",
             "en": "EasyEDA; learning Altium Designer"
-          }
+          },
+          "orbit": "outer",
+          "chips": [
+            {
+              "ru": "EasyEDA",
+              "en": "EasyEDA"
+            },
+            {
+              "ru": "осваиваю Altium Designer",
+              "en": "learning Altium Designer"
+            }
+          ]
         },
         {
+          "id": "enclosures",
           "label": {
             "ru": "Корпуса и 3D",
             "en": "Enclosures and 3D"
@@ -162,9 +203,25 @@
           "value": {
             "ru": "КОМПАС-3D и другие среды; печатаю корпуса и детали на 3D-принтере",
             "en": "KOMPAS-3D and other tools; I 3D-print enclosures and parts"
-          }
+          },
+          "orbit": "outer",
+          "chips": [
+            {
+              "ru": "КОМПАС-3D",
+              "en": "KOMPAS-3D"
+            },
+            {
+              "ru": "другие 3D-среды",
+              "en": "other 3D tools"
+            },
+            {
+              "ru": "3D-печать корпусов и деталей",
+              "en": "3D printing enclosures and parts"
+            }
+          ]
         },
         {
+          "id": "robots",
           "label": {
             "ru": "Робоплатформы",
             "en": "Robot platforms"
@@ -172,9 +229,21 @@
           "value": {
             "ru": "проектирую и веду по ним курс для студентов",
             "en": "I design them and teach a course on them"
-          }
+          },
+          "orbit": "outer",
+          "chips": [
+            {
+              "ru": "проектирование",
+              "en": "design"
+            },
+            {
+              "ru": "курс для студентов",
+              "en": "course for students"
+            }
+          ]
         },
         {
+          "id": "assembly",
           "label": {
             "ru": "Монтаж и пайка",
             "en": "Assembly and soldering"
@@ -182,9 +251,33 @@
           "value": {
             "ru": "выводной и SMD-монтаж, монтаж и демонтаж элементов; IPC-A-600, IPC-A-610",
             "en": "through-hole and SMD assembly, mounting and removing components; IPC-A-600, IPC-A-610"
-          }
+          },
+          "orbit": "outer",
+          "chips": [
+            {
+              "ru": "выводной монтаж",
+              "en": "through-hole assembly"
+            },
+            {
+              "ru": "SMD-монтаж",
+              "en": "SMD assembly"
+            },
+            {
+              "ru": "монтаж и демонтаж элементов",
+              "en": "mounting and removing components"
+            },
+            {
+              "ru": "IPC-A-600",
+              "en": "IPC-A-600"
+            },
+            {
+              "ru": "IPC-A-610",
+              "en": "IPC-A-610"
+            }
+          ]
         },
         {
+          "id": "tools",
           "label": {
             "ru": "Инструменты",
             "en": "Tools"
@@ -192,9 +285,34 @@
           "value": {
             "ru": "VS Code, Visual Studio, ESP-IDF",
             "en": "VS Code, Visual Studio, ESP-IDF"
-          }
+          },
+          "orbit": "inner",
+          "chips": [
+            {
+              "ru": "VS Code",
+              "en": "VS Code"
+            },
+            {
+              "ru": "Visual Studio",
+              "en": "Visual Studio"
+            },
+            {
+              "ru": "ESP-IDF",
+              "en": "ESP-IDF"
+            }
+          ]
         }
-      ]
+      ],
+      "orbitLabel": {
+        "inner": {
+          "ru": "Код",
+          "en": "Code"
+        },
+        "outer": {
+          "ru": "Железо",
+          "en": "Hardware"
+        }
+      }
     },
     {
       "id": "experience",
@@ -243,6 +361,73 @@
               "ru": "Ищу партнёров для колледжа, привлекаю финансовые и материальные средства.",
               "en": "I look for partners for the college and raise funding and material resources."
             }
+          ],
+          "marker": {
+            "ru": "март 2026",
+            "en": "March 2026"
+          },
+          "current": true,
+          "tags": [
+            {
+              "label": {
+                "ru": "Преподаю",
+                "en": "Teaching"
+              },
+              "items": [
+                {
+                  "ru": "C/C++ и алгоритмы",
+                  "en": "C/C++ and algorithms"
+                },
+                {
+                  "ru": "обслуживание ПК",
+                  "en": "PC maintenance"
+                }
+              ]
+            },
+            {
+              "label": {
+                "ru": "Допкурсы",
+                "en": "Extra courses"
+              },
+              "items": [
+                {
+                  "ru": "пайка и монтаж элементов",
+                  "en": "soldering and component mounting"
+                },
+                {
+                  "ru": "корпуса в 3D",
+                  "en": "3D enclosure design"
+                },
+                {
+                  "ru": "робоплатформы",
+                  "en": "robot platforms"
+                }
+              ]
+            },
+            {
+              "label": {
+                "ru": "Мастерская",
+                "en": "Workshop"
+              },
+              "items": [
+                {
+                  "ru": "подготовка к «Профессионалам»",
+                  "en": "Professionals championship prep"
+                },
+                {
+                  "ru": "осмотр техники мастерской",
+                  "en": "workshop equipment checks"
+                },
+                {
+                  "ru": "организация закупок",
+                  "en": "organizing purchases"
+                },
+                {
+                  "ru": "поиск партнёров и средств",
+                  "en": "finding partners and funding"
+                }
+              ]
+            }
           ]
         },
         {
@@ -259,7 +444,11 @@
               "ru": "Первая линия поддержки: типовые неисправности ПК и периферии.",
               "en": "First-line support: common PC and peripheral faults."
             }
-          ]
+          ],
+          "marker": {
+            "ru": "январь 2024",
+            "en": "January 2024"
+          }
         }
       ]
     },
@@ -286,7 +475,11 @@
               "ru": "Специальность 09.02.01 «Компьютерные системы и комплексы». Квалификация: техник по компьютерным системам и комплексам.",
               "en": "Specialty 09.02.01 Computer Systems and Complexes. Qualification: computer systems technician."
             }
-          ]
+          ],
+          "marker": {
+            "ru": "лето 2026",
+            "en": "Summer 2026"
+          }
         },
         {
           "title": {
@@ -299,7 +492,8 @@
               "ru": "Дополнительное профессиональное образование и повышение квалификации по программированию, 3D-моделированию и проектированию печатных плат.",
               "en": "Continuing professional education and advanced training in programming, 3D modeling and PCB design."
             }
-          ]
+          ],
+          "marker": null
         }
       ]
     },
@@ -391,8 +585,8 @@
       "en": "Background"
     },
     "creditsModel": {
-      "ru": "Модель дрона",
-      "en": "Drone model"
+      "ru": "3D-модели",
+      "en": "3D models"
     },
     "creditsFonts": {
       "ru": "Шрифты и библиотеки",
@@ -435,8 +629,8 @@
       "en": "to be confirmed"
     },
     "droneFigure": {
-      "ru": "Трёхмерная модель дрона самолётного типа над полем. Модель временная",
-      "en": "3D model of a fixed-wing drone above a field. Temporary model"
+      "ru": "Трёхмерная модель дрона самолётного типа над облаками. Модель временная",
+      "en": "3D model of a fixed-wing drone above the clouds. Temporary model"
     },
     "closeUp": {
       "ru": "Рассмотреть ближе",
@@ -483,12 +677,12 @@
       "en": "Site language: English"
     },
     "creditsIntro": {
-      "ru": "Откуда взяты фотография, модель, шрифты и библиотеки сайта и на каких условиях они используются.",
-      "en": "Where the site's photo, model, fonts and libraries come from, and the terms they are used under."
+      "ru": "Откуда взяты фон, 3D-модели, шрифты и библиотеки сайта и на каких условиях они используются.",
+      "en": "Where the site's background, 3D models, fonts and libraries come from, and the terms they are used under."
     },
     "creditsModelText": {
-      "ru": "Модель временная: её построили для этого сайта, позже её заменит дрон владельца.",
-      "en": "Temporary model built for this site. It will later be replaced with the owner's drone."
+      "ru": "Модели временные: модель дрона и 7 моделей проектов построены для этого сайта. Позже их заменят настоящие модели владельца.",
+      "en": "Temporary models: the drone model and 7 project models were built for this site. They will later be replaced with the owner's real models."
     },
     "repo": {
       "ru": "Репозиторий",
@@ -505,6 +699,78 @@
     "motionResume": {
       "ru": "Продолжить анимацию",
       "en": "Resume animation"
+    },
+    "now": {
+      "ru": "сейчас",
+      "en": "now"
+    },
+    "nowSr": {
+      "ru": "Сейчас: заведующий учебной мастерской и преподаватель",
+      "en": "Now: training workshop manager and teacher"
+    },
+    "detailsMore": {
+      "ru": "Подробнее",
+      "en": "Show details"
+    },
+    "detailsLess": {
+      "ru": "Свернуть",
+      "en": "Hide details"
+    },
+    "detailsAria": {
+      "ru": "Подробнее: все обязанности",
+      "en": "Show details: all duties"
+    },
+    "routeExperienceAria": {
+      "ru": "Опыт работы по датам",
+      "en": "Work history by date"
+    },
+    "routeEducationAria": {
+      "ru": "Образование по датам",
+      "en": "Education by date"
+    },
+    "ribbonTrackAria": {
+      "ru": "Все проекты. Листайте клавишами со стрелками влево и вправо",
+      "en": "All projects. Use the left and right arrow keys to browse"
+    },
+    "ribbonPrev": {
+      "ru": "Предыдущий проект",
+      "en": "Previous project"
+    },
+    "ribbonNext": {
+      "ru": "Следующий проект",
+      "en": "Next project"
+    },
+    "ribbonCardPos": {
+      "ru": "Проект {n} из {total}",
+      "en": "Project {n} of {total}"
+    },
+    "ribbonToModel": {
+      "ru": ", к 3D-модели выше на странице",
+      "en": ", go to its 3D model above"
+    },
+    "ribbonNoModel": {
+      "ru": "без 3D-модели",
+      "en": "no 3D model"
+    },
+    "repoAria": {
+      "ru": "Репозиторий: {title}",
+      "en": "Repository: {title}"
+    },
+    "channelsAria": {
+      "ru": "Каналы связи",
+      "en": "Contact channels"
+    },
+    "mailtoHint": {
+      "ru": ", откроется почтовая программа",
+      "en": ", opens your email app"
+    },
+    "resumePdfAria": {
+      "ru": "Скачать резюме в PDF, на русском",
+      "en": "Download CV as PDF, in English"
+    },
+    "creditsFiles": {
+      "ru": "Тексты лицензий, которые идут вместе с сайтом:",
+      "en": "License texts shipped with this site:"
     }
   },
   "credits": [
@@ -546,15 +812,27 @@
     },
     {
       "item": {
-        "ru": "Библиотека GSAP с ScrollTrigger и SplitText (анимации)",
-        "en": "GSAP with ScrollTrigger and SplitText (animation)"
+        "ru": "Декодер meshoptimizer (сжатые 3D-модели)",
+        "en": "meshoptimizer decoder (compressed 3D models)"
+      },
+      "author": "Arseny Kapoulkine",
+      "license": {
+        "ru": "MIT",
+        "en": "MIT"
+      },
+      "url": "https://github.com/zeux/meshoptimizer/blob/master/LICENSE.md"
+    },
+    {
+      "item": {
+        "ru": "Библиотека GSAP с ScrollTrigger, SplitText и CustomEase (анимации)",
+        "en": "GSAP with ScrollTrigger, SplitText and CustomEase (animation)"
       },
       "author": "Webflow (GreenSock)",
       "license": {
         "ru": "GSAP Standard License (бесплатная, не открытая)",
         "en": "GSAP Standard License (free, not open source)"
       },
-      "url": "https://github.com/greensock/GSAP"
+      "url": "https://gsap.com/standard-license"
     },
     {
       "item": {

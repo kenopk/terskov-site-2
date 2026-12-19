@@ -1512,5 +1512,304 @@
       "Дрон всегда в кадре: dwell 0,2 у станции, перелёт 0,2–0,8 — нет точки прокрутки без дрона или текста в окне."
     ],
     "transition": "Переход A→B: p 0–0,2 дрон висит; p 0,2–0,8 — перелёт с дугой, режим по скорости; облака получают дрейф от скорости дрона; заголовок B входит потоком в направлении перелёта (text.flowIn, dir); p 0,8–1 — висение у B."
+  },
+  "lowerSectionsV4": {
+    "$owner": "концептолог (раунд motion)",
+    "$date": "2026-12-19",
+    "$spec": "docs/motion/lower-sections.md",
+    "$rules": "Кривые и длительности — из существующих токенов (beat 0.12). Разовые появления once: true; прочитанное не прячем. Плашки не анимируются (blocks.itemFlow.plaque). reduced-motion — reducedMotion.fade 0,24 без сдвига.",
+    "skills": {
+      "trigger": {
+        "pin": "sticky-кадр 100svh внутри секции 170svh (без pin-spacer)",
+        "start": "top top",
+        "end": "bottom bottom",
+        "scrub": true
+      },
+      "timeline": {
+        "rings": {
+          "p": [
+            0,
+            0.14
+          ],
+          "prop": "stroke-dashoffset L→0",
+          "ease": "none (scrub)"
+        },
+        "ticks": {
+          "p": [
+            0.06,
+            0.18
+          ],
+          "prop": "opacity 0→0.45",
+          "stagger": "по углу"
+        },
+        "sweep": {
+          "p": [
+            0.1,
+            0.72
+          ],
+          "prop": "угол луча −90°→270°",
+          "ease": "traverse"
+        },
+        "hold": {
+          "p": [
+            0.72,
+            1
+          ]
+        }
+      },
+      "acquire": {
+        "$note": "когда луч проходит угол узла (или раньше при быстрой прокрутке, предел stagger.block.maxTotal 0.45)",
+        "dot": {
+          "scale": [
+            0,
+            1
+          ],
+          "duration": 0.36,
+          "ease": "snap"
+        },
+        "pulse": {
+          "ring": "r 4→27, α 0.7→0",
+          "duration": 0.6,
+          "ease": "exit"
+        },
+        "leader": {
+          "scaleY": [
+            0,
+            1
+          ],
+          "origin": "узел",
+          "duration": 0.36,
+          "ease": "enter"
+        },
+        "tag": {
+          "from": {
+            "x": "(центр − узел)·0.35",
+            "y": "(центр − узел)·0.35",
+            "opacity": 0,
+            "scale": 0.92
+          },
+          "duration": 0.6,
+          "ease": "gust",
+          "delay": 0.12
+        },
+        "chips": {
+          "from": {
+            "opacity": 0,
+            "x": -8
+          },
+          "stagger": 0.03,
+          "maxTotal": 0.18,
+          "duration": 0.36,
+          "ease": "snap"
+        },
+        "once": true
+      },
+      "sweepLook": "клин 24° conic-gradient signal α 0.22→0 по ходу, внутри эллипса внешней орбиты (SVG path, transform scale(1, ry/rx)); после 0.72 гаснет за 0.48 release",
+      "hover": {
+        "in": {
+          "tagAlpha": [
+            0.58,
+            0.8
+          ],
+          "hudFromPad": 24,
+          "hudToPad": 10,
+          "duration": 0.36,
+          "ease": "snap"
+        },
+        "out": {
+          "duration": 0.48,
+          "ease": "release"
+        },
+        "node": {
+          "pulse": "2 кольца r 16/27, повтор каждые 1.2 с пока наведено"
+        },
+        "others": {
+          "leaderOpacity": 0.35
+        },
+        "drone": "scene.lookAt(узел): рыскание к узлу ≤ 8°, λ 3 (как cursor.droneGaze)"
+      },
+      "reduced": "кольца, штрихи, узлы, бирки сразу; fade 0.24 once; без луча и lookAt"
+    },
+    "route": {
+      "draw": {
+        "trigger": ".route-band",
+        "start": "top 70%",
+        "end": "bottom 80%",
+        "scrub": true,
+        "prop": "stroke-dashoffset пройденной части L→0",
+        "ease": "none"
+      },
+      "plane": {
+        "plugin": "MotionPathPlugin",
+        "path": "пройденная часть",
+        "align": true,
+        "autoRotate": true,
+        "progress": "= прогресс draw",
+        "size": "26×20, signal + обводка plate 2"
+      },
+      "waypoint": {
+        "when": "голова маршрута проходит длину вехи (getTotalLength по сегментам)",
+        "mark": {
+          "scale": [
+            0,
+            1
+          ],
+          "rotate": [
+            -45,
+            0
+          ],
+          "duration": 0.36,
+          "ease": "snap"
+        },
+        "pulse": {
+          "duration": 0.6,
+          "ease": "exit"
+        },
+        "date": "text.flowIn по словам, dir +1, 0.6 gust",
+        "connector": {
+          "scaleX": [
+            0,
+            1
+          ],
+          "duration": 0.36,
+          "ease": "enter"
+        },
+        "card": "blocks.itemFlow (x −32→0) 0.6 gust, delay 0.12; чипы stagger 0.03 maxTotal 0.18",
+        "once": true
+      },
+      "future": {
+        "after": "последняя веха активирована",
+        "dash": "opacity 0→1, 0.48 daylight; бегущий пунктир dashoffset −18 за 1.2 с, повтор, только пока видно"
+      },
+      "now": {
+        "rings": "r s+8→s+24, α 0.6→0, 2.4 с, повтор, только пока в окне; reduced — статичные кольца"
+      },
+      "disclosure": "projects.disclosure (open 0.6 enter, close 0.36 release, пункты stagger disclosure)",
+      "mobile": {
+        "line": "scaleY 0→1 по прокрутке секции, origin top",
+        "plane": "едет по прямой x 30",
+        "rest": "как десктоп"
+      },
+      "reduced": "линия целиком, вехи и карточки сразу, fade 0.24; самолётик стоит на последней вехе"
+    },
+    "ribbon": {
+      "enter": {
+        "trigger": ".ribbon",
+        "start": "top 80%",
+        "once": true,
+        "cards": {
+          "from": {
+            "x": 140,
+            "opacity": 0
+          },
+          "duration": 0.84,
+          "ease": "traverse",
+          "stagger": 0.06,
+          "maxTotal": 0.36
+        },
+        "rail": {
+          "scaleX": [
+            0,
+            1
+          ],
+          "origin": "0 50%",
+          "duration": 1.08,
+          "ease": "enter"
+        },
+        "controls": "blocks.itemFlow"
+      },
+      "arc": {
+        "source": "scrollLeft трека, gsap.ticker",
+        "write": "--d на каждой карточке; transform из токенов design lowerSectionsV4.ribbon.arc",
+        "smoothing": "нет (нативная прокрутка уже плавная)"
+      },
+      "scroll": {
+        "native": "overflow-x auto, scroll-snap-type x mandatory, snap-align center, overscroll-behavior-x contain",
+        "drag": "мышь: Draggable type scrollLeft + InertiaPlugin, snap к центрам карточек",
+        "wheel": "вертикальное колесо не перехватывается; горизонтальное/Shift — нативно",
+        "arrows": {
+          "to": "центр соседней карточки",
+          "duration": 0.84,
+          "ease": "traverse",
+          "api": "gsap ScrollToPlugin или track.scrollTo smooth"
+        },
+        "keys": "←/→ на треке — соседняя карточка; Home/End — первая/последняя; фокус на ссылке карточки → scrollIntoView inline center"
+      },
+      "lock": {
+        "$note": "центральная карточка всегда «захвачена» трекером; наведение/фокус захватывает свою",
+        "hud": {
+          "fromPad": 18,
+          "toPad": 0,
+          "duration": 0.36,
+          "ease": "snap",
+          "springOvershoot": "как HudOverlay (лёгкий перелёт)"
+        },
+        "tab": {
+          "from": {
+            "opacity": 0,
+            "y": 6
+          },
+          "duration": 0.36,
+          "ease": "snap",
+          "delay": 0.06
+        },
+        "release": {
+          "duration": 0.24,
+          "ease": "release"
+        },
+        "switchDelay": 0.12
+      },
+      "hoverFigure": {
+        "y": -8,
+        "duration": 0.36,
+        "ease": "snap",
+        "out": 0.48
+      },
+      "reduced": "без дуги (d = 0), без влёта, стрелки — мгновенный scrollTo; HUD только opacity 0.16"
+    },
+    "contacts": {
+      "enter": {
+        "trigger": "#contacts",
+        "start": "top 70%",
+        "once": true,
+        "rows": "blocks.itemFlow, stagger 0.09",
+        "scan": {
+          "$note": "«проверка каналов»: HUD-уголки вспыхивают на каждом ряду по очереди",
+          "in": 0.24,
+          "hold": 0.12,
+          "out": 0.36,
+          "ease": [
+            "snap",
+            "release"
+          ],
+          "stagger": 0.12
+        },
+        "pdf": {
+          "from": {
+            "x": -24,
+            "opacity": 0
+          },
+          "duration": 0.6,
+          "ease": "gust",
+          "after": "scan"
+        }
+      },
+      "hover": {
+        "hud": {
+          "fromPad": 18,
+          "toPad": 4,
+          "duration": 0.36,
+          "ease": "snap"
+        },
+        "underline": "projects.underline.in/out",
+        "arrow": "projects.arrow.in/out/press",
+        "out": {
+          "duration": 0.48,
+          "ease": "release"
+        }
+      },
+      "touch": ":active — HUD сразу (0.12 snap), без hover",
+      "reduced": "без scan, HUD на наведении — opacity 0.16"
+    }
   }
 }

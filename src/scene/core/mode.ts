@@ -7,13 +7,18 @@
  *  2. ?scene=full|static — принудительно;
  *  3. выбор посетителя (кнопка «Включить анимацию» / «Выключить», localStorage) сильнее системной настройки;
  *  4. prefers-reduced-motion — статичный, но страница показывает кнопку «Включить анимацию» (canEnableMotion);
- *  5. телефон / узкое сенсорное окно — статичный (сцена рассчитана на широкий кадр, mobile-v2 — свой вступительный кадр);
- *  6. «слабое устройство» больше НЕ выключает сцену на десктопе: полная сцена с качеством low
- *     (pixelRatio 1, небо в пониженном разрешении), дальше качество снижает QualityGovernor по fps.
- *     На широком сенсорном экране (планшет) с ≤ 2 ГБ памяти или ≤ 2 ядрами — статичный.
+ *  5. R40 (раунд 3): телефон и планшет — ПОЛНАЯ сцена в облегчённом профиле `lite` (узкий экран или нет мыши):
+ *     pixelRatio ≤ 1,5, небо в пониженном разрешении и меньше шагов марша облаков, без концевых следов,
+ *     до 3 моделей витрины в памяти; дальше качество регулирует QualityGovernor (вниз и вверх);
+ *  6. «слабое устройство» сцену не выключает: качество low (pixelRatio 1, небо ниже).
+ *  Статичный режим — только reduced motion (кнопка «Включить анимацию»), выбор посетителя, нет WebGL2,
+ *  отказ (шейдер, контекст, исключение) или устойчиво низкий fps (< 24 кадров/с ≈ 4 с на переднем плане
+ *  на нижней ступени качества — core/quality.ts → LowFpsWatch, причина 'low-fps').
  */
 export type SceneMode = 'full' | 'static';
 export type Quality = 'high' | 'low';
+/** Профиль сцены: desktop — полный; lite — телефон/планшет (облегчённый, R40). */
+export type SceneProfile = 'desktop' | 'lite';
 export type MotionOverride = 'on' | 'off' | null;
 
 export type ModeReason =
@@ -31,10 +36,12 @@ export type ModeReason =
   | 'user-off'
   /** посетитель включил анимацию кнопкой при reduced motion */
   | 'user-on'
-  /** телефон / узкое сенсорное окно */
+  /** телефон / узкое сенсорное окно (до раунда 3 — статичный; теперь не возвращается, профиль lite) */
   | 'mobile'
-  /** планшет с очень слабым железом */
-  | 'low-end-touch';
+  /** планшет с очень слабым железом (до раунда 3; теперь не возвращается) */
+  | 'low-end-touch'
+  /** R40: сцена работала, но fps устойчиво ниже 24 на нижней ступени качества — статичный режим */
+  | 'low-fps';
 
 export interface WebGLProbe {
   ok: boolean;
@@ -64,6 +71,8 @@ export interface ModeDecision {
   mode: SceneMode;
   reason: ModeReason;
   quality: Quality;
+  /** R40: профиль полной сцены (lite — телефон/планшет) */
+  profile: SceneProfile;
   /** статичный режим из-за reduced motion — страница показывает кнопку «Включить анимацию» */
   canEnableMotion: boolean;
   /** человекочитаемая причина для консоли и плашки */
@@ -79,8 +88,10 @@ export const lowEnd = (deviceMemory: number | null, cores: number | null): boole
 export function decideMode(e: ModeEnv): ModeDecision {
   const weak = lowEnd(e.deviceMemory, e.cores);
   const quality: Quality = weak || e.webgl.caveat ? 'low' : 'high';
-  const full = (reason: ModeReason, details: string): ModeDecision => ({ mode: 'full', reason, quality, canEnableMotion: false, details });
-  const stat = (reason: ModeReason, details: string, canEnableMotion = false): ModeDecision => ({ mode: 'static', reason, quality, canEnableMotion, details });
+  // R40: узкий экран или нет мыши (телефон, планшет) — облегчённый профиль полной сцены
+  const profile: SceneProfile = wide(e.width, e.pointerFine) && e.pointerFine ? 'desktop' : 'lite';
+  const full = (reason: ModeReason, details: string): ModeDecision => ({ mode: 'full', reason, quality, profile, canEnableMotion: false, details });
+  const stat = (reason: ModeReason, details: string, canEnableMotion = false): ModeDecision => ({ mode: 'static', reason, quality, profile, canEnableMotion, details });
 
   if (!e.webgl.ok) return stat('no-webgl2', `WebGL2 недоступен (${e.webgl.details ?? 'контекст не создан'})`);
   if (e.force === 'full') return full('forced-full', '?scene=full');
@@ -89,16 +100,15 @@ export function decideMode(e: ModeEnv): ModeDecision {
   if (e.reducedMotion && e.override !== 'on') {
     return stat('reduced-motion', 'в системе включено «уменьшить движение» (prefers-reduced-motion: reduce); кнопка «Включить анимацию» запустит сцену', true);
   }
-  const touchTablet = !e.pointerFine;
-  if (!wide(e.width, e.pointerFine)) return stat('mobile', `узкий экран ${e.width} px без точного указателя`);
-  if (touchTablet && ((e.deviceMemory != null && e.deviceMemory <= 2) || (e.cores != null && e.cores <= 2))) {
-    return stat('low-end-touch', `сенсорный экран, память ${e.deviceMemory ?? '?'} ГБ, ядер ${e.cores ?? '?'}`);
-  }
   if (e.reducedMotion && e.override === 'on') return full('user-on', 'reduced motion, но посетитель включил анимацию');
-  const notes = [weak ? `слабое железо (память ${e.deviceMemory ?? '?'} ГБ, ядер ${e.cores ?? '?'})` : '', e.webgl.caveat ? 'WebGL с предупреждением о производительности' : '']
+  const notes = [
+    profile === 'lite' ? `облегчённый профиль (${e.width} px${e.pointerFine ? '' : ', без мыши'})` : '',
+    weak ? `слабое железо (память ${e.deviceMemory ?? '?'} ГБ, ядер ${e.cores ?? '?'})` : '',
+    e.webgl.caveat ? 'WebGL с предупреждением о производительности' : '',
+  ]
     .filter(Boolean)
     .join('; ');
-  return full('ok', notes ? `полная сцена, качество low: ${notes}` : 'полная сцена');
+  return full('ok', notes ? `полная сцена${quality === 'low' ? ', качество low' : ''}: ${notes}` : 'полная сцена');
 }
 
 /** Совместимость с прежним API (только режим). */

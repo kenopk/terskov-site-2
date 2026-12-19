@@ -488,5 +488,311 @@
   "favicon": {
     "file": "assets/images/favicon.svg",
     "$v3": "заявка себе на следующий шаг: точка-якорь (signal + ink) на облачном фоне; пока v2"
+  },
+  "lowerSectionsV4": {
+    "$owner": "концептолог",
+    "$date": "2026-12-19",
+    "$spec": "docs/design/lower-sections.md; макеты docs/design/screens/v4/",
+    "$note": "R41: навыки — орбита вокруг дрона, опыт+образование — маршрут полёта, «Все проекты» — лента-дуга, контакты — каналы связи. Цвета, шрифт, стекло, угол 12° — прежние токены; здесь только новая геометрия.",
+    "common": {
+      "glass": "как .plate: rgb(plate / --plate-a 0.58) + backdrop-filter blur(--blur 22px) saturate(--sat 1.45); на наведении α 0.8",
+      "tagSkew": "parallelogram 12° (clip-path или ::before skewX(-12deg)); на телефоне — прямоугольник + засечка signal 6×18 у левого верхнего угла",
+      "hud": {
+        "stroke": 2,
+        "color": "signal",
+        "arm": {
+          "desktop": 16,
+          "mobile": 14
+        },
+        "pad": {
+          "tag": 10,
+          "channel": 4,
+          "card": 0
+        },
+        "enterFromPad": "pad + 14 (из расширенной рамки)",
+        "$note": "тот же язык, что трекер витрины и уголок прелоадера"
+      },
+      "leader": {
+        "rest": 1.25,
+        "active": 2,
+        "halo": "plate 1 px с каждой стороны",
+        "color": "ink",
+        "restOpacity": 0.75,
+        "dimOpacity": 0.35
+      },
+      "anchorDot": {
+        "core": "signal r 4 (активная 5.5)",
+        "ring": "ink 1.5 r+1.5",
+        "halo": "plate r+3",
+        "outerOrbitMark": "белая точка r 2 в центре — узел внешней орбиты"
+      },
+      "chip": {
+        "font": "Commissioner 400 прямой 14/13 (телефон 13)",
+        "padX": 9,
+        "padY": 7,
+        "border": "1 px ink α 0.45 (активная 0.9)",
+        "bg": "plate α 0.55 (активная 0.9)",
+        "gap": 6,
+        "radius": 0
+      },
+      "haze": "текст без плашки (крупные даты маршрута, типографские обложки) — на «дымке» как у имени: radial-gradient plate 0.56→0 + blur 16px; контраст ≥ 4,5:1 по худшему пикселю"
+    },
+    "skills": {
+      "layout": {
+        "orbit": "(min-width: 1280px) and (min-height: 700px) and (orientation: landscape)",
+        "list2col": "768–1279 или низкое окно",
+        "list1col": "< 768"
+      },
+      "stage": {
+        "designBox": [
+          1440,
+          900
+        ],
+        "sticky": "100svh",
+        "sectionHeightSvh": 170,
+        "center": [
+          "50%",
+          "57.8%"
+        ],
+        "$note": "координаты ниже — в единицах designBox; сцена масштабируется k = min(100vw/1440, 100svh/900), шрифт бирок не масштабируется"
+      },
+      "orbits": {
+        "inner": {
+          "rx": 330,
+          "ry": 124,
+          "meaning": "код: языки, платформы, инструменты"
+        },
+        "outer": {
+          "rx": 600,
+          "ry": 238,
+          "meaning": "железо: платы, корпуса, монтаж, робоплатформы"
+        },
+        "stroke": "ink 1.25, α 0.55, dash 2 7 + ореол",
+        "ticks": {
+          "everyDeg": 15,
+          "len": 8,
+          "majorEveryDeg": 45,
+          "majorLen": 16,
+          "opacity": 0.45
+        }
+      },
+      "drone": {
+        "station": "центр орбит",
+        "scale": 1.3,
+        "spanPx1440": 470,
+        "shadow": "эллипс ink α 0.16, rx 170 ry 26, на 70 px ниже центра"
+      },
+      "nodes": [
+        {
+          "group": 0,
+          "label": "Языки",
+          "orbit": "inner",
+          "angleDeg": -142,
+          "tag": "up",
+          "tagX": 396,
+          "tagW": 240
+        },
+        {
+          "group": 1,
+          "label": "Платформы",
+          "orbit": "inner",
+          "angleDeg": -38,
+          "tag": "up",
+          "tagX": 806,
+          "tagW": 200
+        },
+        {
+          "group": 6,
+          "label": "Инструменты",
+          "orbit": "inner",
+          "angleDeg": 90,
+          "tag": "down",
+          "tagX": 556,
+          "tagW": 330
+        },
+        {
+          "group": 2,
+          "label": "Печатные платы",
+          "orbit": "outer",
+          "angleDeg": -150,
+          "tag": "up",
+          "tagX": 40,
+          "tagW": 310
+        },
+        {
+          "group": 3,
+          "label": "Корпуса и 3D",
+          "orbit": "outer",
+          "angleDeg": -28,
+          "tag": "up",
+          "tagX": 1056,
+          "tagW": 330
+        },
+        {
+          "group": 5,
+          "label": "Монтаж и пайка",
+          "orbit": "outer",
+          "angleDeg": 152,
+          "tag": "down",
+          "tagX": 40,
+          "tagW": 330
+        },
+        {
+          "group": 4,
+          "label": "Робоплатформы",
+          "orbit": "outer",
+          "angleDeg": 28,
+          "tag": "down",
+          "tagX": 1036,
+          "tagW": 340
+        }
+      ],
+      "$angles": "0° — вправо, по часовой (ось y вниз); узел = центр + (rx·cos, ry·sin)",
+      "tag": {
+        "pad": 14,
+        "label": "caption: Commissioner 400 наклон 16",
+        "leadInner": 40,
+        "leadOuter": 30,
+        "shelf": "нижний (у «up») или верхний (у «down») край — ink 1.5"
+      },
+      "mobile": {
+        "miniOrbit": {
+          "center": [
+            195,
+            232
+          ],
+          "inner": [
+            96,
+            34
+          ],
+          "outer": [
+            170,
+            62
+          ],
+          "droneW": 190
+        },
+        "list": "одна плашка во всю ширину минус 12; вертикальная пунктирная «орбита» x 34; узел-точка 3.5 у каждой группы; порядок: внутренняя орбита, затем внешняя"
+      }
+    },
+    "route": {
+      "band": "обёртка .route-band вокруг #experience и #education; один SVG маршрута на обе секции",
+      "path": {
+        "past": "ink 2.5 + ореол + сердцевина signal 1",
+        "future": "ink 2, dash 10 8 + ореол (после последней вехи)",
+        "branch": "ink 1.5, dash 4 6 (дополнительное образование)",
+        "build": "сглаженная кривая через центры вех (Catmull-Rom → Безье, tension 0.5), начало — за левым краем у взлётной метки, конец — за нижним краем к контактам"
+      },
+      "waypoint": {
+        "symbol": "ромб 22 (сейчас 26) signal + кольцо ink 1.5 + круг plate r 0.38·s; полый — plate вместо signal",
+        "now": "2 кольца signal 1.5/1, α 0.6/0.25, r s+12 / s+24",
+        "connector": "горизонталь ink 1.25 от вехи к левому краю карточки"
+      },
+      "date": {
+        "font": "Commissioner 200 наклон",
+        "size": {
+          "min": 28,
+          "at1440": 56,
+          "max": 64
+        },
+        "css": "clamp(1.75rem, 1.06rem + 2.86vw, 4rem)",
+        "place": "с внешней стороны кривой, не пересекает линию; aria-hidden (дата есть в карточке)"
+      },
+      "card": {
+        "widths1440": {
+          "technician": 430,
+          "manager": 600,
+          "college": 480,
+          "further": 460
+        },
+        "pad": 26,
+        "title": "title 24",
+        "period": "caption 16",
+        "body": "body 17/25",
+        "tagRows": "caption 15 + чипы"
+      },
+      "desktop1440": {
+        "WP1": [
+          300,
+          560
+        ],
+        "WP2": [
+          700,
+          830
+        ],
+        "WP3": [
+          820,
+          1390
+        ],
+        "WP4": [
+          560,
+          1620
+        ],
+        "$note": "от верха #experience; реальные точки — центры .waypoint__mark после раскладки"
+      },
+      "mobile": {
+        "lineX": 30,
+        "waypoint": 18,
+        "cardX": 52,
+        "cardW": "calc(100vw - 64px)",
+        "date": 28
+      }
+    },
+    "ribbon": {
+      "card": {
+        "w": {
+          "mobile": "78vw (300 при 390)",
+          "desktop": 300
+        },
+        "gap": 36,
+        "figureRatio": 0.66,
+        "figure": "render-hero.webp 640w / 960w, alt пустой; без модели — типографская обложка"
+      },
+      "arc": {
+        "$note": "расстояние d = (центр карточки − центр окна) / (w + gap)",
+        "translateYPx": "min(|d|,3)² × 14 (≈ 0, 26, 70, 130)",
+        "scale": "1 − min(|d|,3) × 0.09",
+        "figureRotateDeg": "clamp(d × 2.5, −7.5, 7.5) — только фигура, не бирка с текстом"
+      },
+      "coverType": {
+        "font": "Commissioner 250 наклон",
+        "size": "w × 0.12, уменьшать на 2 px до ≤ 5 строк, не меньше 22",
+        "frame": "HUD-уголки ink α 0.55, 1.5 px, arm 18 (объект «ещё не загружен»)"
+      },
+      "lockTab": {
+        "bg": "plate α 0.86",
+        "underline": "signal 1.5",
+        "text": "Commissioner 500 13 ink",
+        "content": "ui.droneTemporary, если модель временная; иначе таба нет"
+      },
+      "controls": {
+        "button": "параллелограмм 56×56 (телефон 48), ink 1.5, стекло; стрелка 22 штрих 2",
+        "rail": "ink 1 px α 0.5 + бегунок signal 4 px, ширина = clientWidth/scrollWidth",
+        "place": "под лентой слева: кнопки, затем рельс до правого поля"
+      }
+    },
+    "contacts": {
+      "plate": "по центру, скошены обе стороны (как сейчас), ширина min(800px, 66vw), α 0.58",
+      "channel": {
+        "label": "caption 16",
+        "value": {
+          "font": "Commissioner 250 наклон",
+          "css": "clamp(1.5rem, 0.9rem + 2.6vw, 3rem)",
+          "at1440": 46,
+          "mobile": "24–30 (по длине: min(var, (100vw − 88px)/(chars·0.52)))"
+        },
+        "rowH": {
+          "desktop": 94,
+          "mobile": 88
+        },
+        "stairs": "каждый ряд сдвинут по скосу плашки: margin-left = (число рядов ниже) × rowH × tan12°",
+        "arrow": "↗ 20, штрих 1.75; наведение — signal 2.25, сдвиг (+5, −5)"
+      },
+      "pdf": {
+        "bg": "ink",
+        "text": "plate, Commissioner 500 18",
+        "shape": "параллелограмм 360×56 (телефон 300×52)",
+        "contrast": "plate/ink 13,99"
+      }
+    }
   }
 }

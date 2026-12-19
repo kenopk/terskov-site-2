@@ -132,9 +132,11 @@ export class CalloutOverlay {
       const pr = calloutProgress(phase, i, n, T as never);
       const a = anchors.get(s.item.anchor);
       const show = phase.mode === 'show';
-      const dot = show ? eases.snap(pr.dot) : pr.dot;
-      const line = show ? eases.enter(pr.line) : pr.line;
       const plaque = show ? eases.gust(pr.plaque) : pr.plaque;
+      // раунд 3 (R3-6): линия и точка — вместе с биркой (раньше линия ≈ 1 с висела без подписи)
+      const gate = show ? clamp(plaque, 0, 1) : 1;
+      const dot = (show ? eases.snap(pr.dot) : pr.dot) * (show ? Math.min(1, gate * 3) : 1);
+      const line = Math.min(show ? eases.enter(pr.line) : pr.line, gate);
       if (!s.visible) {
         // не поместилась без наложений — скрыта (остаётся в DOM для диктора)
         s.item.el.classList.remove('is-on');

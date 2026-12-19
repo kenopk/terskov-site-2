@@ -50,6 +50,9 @@ interface Target {
   tabBox: Rect | null;
 }
 
+/** R43: шрифт ярлыка HUD — Commissioner (var(--sans)), полужирный, наклон 12° (угол шрифта сайта). */
+export const HUD_TAB_FONT = "font-family: var(--sans, 'Commissioner', 'Commissioner Fallback', system-ui, sans-serif); font-size: 12px; font-weight: 600; font-style: oblique 12deg; line-height: 1; letter-spacing: 0.03em; text-transform: uppercase;";
+
 export class HudOverlay {
   private readonly svg: SVGSVGElement;
   private readonly targets = new Map<string, Target>();
@@ -102,7 +105,8 @@ export class HudOverlay {
     tabText.setAttribute('y', '14');
     // ink на signal ≈ 4,9:1 (signal — не цвет текста, а фон таба)
     tabText.setAttribute('fill', INK);
-    tabText.setAttribute('style', "font: 600 11px/1 var(--font-mono, 'PT Mono', ui-monospace, monospace); letter-spacing: 0.06em; text-transform: uppercase;");
+    // R43: ярлык набран Commissioner (как весь сайт; моноширинный — только лог прелоадера), с наклоном 12°
+    tabText.setAttribute('style', HUD_TAB_FONT);
     tab.append(tabBg, tabText);
     g.append(orbit, scan, ...corners, tab);
     this.svg.appendChild(g);
@@ -167,7 +171,7 @@ export class HudOverlay {
         } catch {
           w = 0;
         }
-        t.tabW = (w > 0 ? w : f.label.length * 7.4) + 16;
+        t.tabW = (w > 0 ? w : f.label.length * 8) + 16;
         t.tabBg.setAttribute('width', t.tabW.toFixed(1));
       }
       const ty = Math.max(4, tp - 26);

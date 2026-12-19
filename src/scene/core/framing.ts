@@ -210,8 +210,11 @@ export function exhibitSpec(
       : { left: margin, right: Math.max(margin + 120, plate.left - gap), top, bottom };
     return { vw, vh, vfovDeg, box, maxW: Math.min(rectW(box), vw * 0.55), maxH: rectH(box) * 0.92 };
   }
-  // узко: модель сверху на всю ширину, плашка (или нижний край stage) снизу
-  const lowEdge = plate && plate.top > vh * 0.3 ? plate.top - gap * 0.5 : o.stage && o.stage.bottom > top + 120 ? o.stage.bottom : bottom;
-  const box: Rect = { left: margin * 0.5, right: vw - margin * 0.5, top, bottom: Math.max(top + 120, Math.min(bottom, lowEdge)) };
+  // узко/портрет (раунд 3, R40: 390×844, 834×1194): модель сверху на всю ширину — под полосой дрона сопровождения
+  // и над плашкой (плашка снизу — её верх, если плашка в кадре и ниже полосы; иначе нижний край stage)
+  const plateBelow = plate && plate.top > top + 40 && plate.top < vh;
+  const lowEdge = plateBelow ? plate.top - Math.min(gap * 0.5, 16) : o.stage && o.stage.bottom > top + 120 ? o.stage.bottom : bottom;
+  const minH = Math.max(96, vh * 0.16);
+  const box: Rect = { left: margin * 0.5, right: vw - margin * 0.5, top, bottom: Math.max(top + minH, Math.min(bottom, lowEdge)) };
   return { vw, vh, vfovDeg, box, maxW: rectW(box) * 0.96, maxH: rectH(box) * 0.92 };
 }

@@ -34,7 +34,7 @@ export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
       force: q === 'full' || q === 'static' ? (q as SceneMode) : null,
       override,
     });
-    status.patch({ mode: decision.mode, quality: decision.quality });
+    status.patch({ mode: decision.mode, quality: decision.quality, profile: decision.profile });
     if (decision.mode === 'static') {
       status.set('static', decision.reason, decision.details);
       ctx.report.event(decision.reason === 'reduced-motion' || decision.reason === 'user-off' ? 'reduced_motion' : 'webgl_fail');
@@ -52,7 +52,7 @@ export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
       ctx.report.state('failed');
       return;
     }
-    return await mod.mountFull(ctx, { status, quality: decision.quality });
+    return await mod.mountFull(ctx, { status, quality: decision.quality, profile: decision.profile });
   } catch (e) {
     status.set('failed', 'exception', e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e));
     ctx.report.event('webgl_fail');

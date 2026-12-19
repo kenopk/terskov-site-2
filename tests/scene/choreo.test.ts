@@ -194,9 +194,9 @@ describe('режим сцены', () => {
   it('полный режим на десктопе', () => expect(chooseMode(base)).toBe('full'));
   it('reduced motion → статичный', () => expect(chooseMode({ ...base, reducedMotion: true })).toBe('static'));
   it('нет WebGL2 → статичный', () => expect(chooseMode({ ...base, webgl2: false })).toBe('static'));
-  it('телефон → статичный', () => expect(chooseMode({ ...base, width: 390, pointerFine: false })).toBe('static'));
+  it('телефон → полная сцена (R40, профиль lite)', () => expect(chooseMode({ ...base, width: 390, pointerFine: false })).toBe('full'));
   it('слабое устройство на десктопе → полная сцена (качество low, R31)', () => expect(chooseMode({ ...base, deviceMemory: 2 })).toBe('full'));
-  it('слабый планшет → статичный', () => expect(chooseMode({ ...base, deviceMemory: 2, pointerFine: false, width: 1180 })).toBe('static'));
+  it('слабый планшет → полная сцена (R40: статичный — только по fps)', () => expect(chooseMode({ ...base, deviceMemory: 2, pointerFine: false, width: 1180 })).toBe('full'));
   it('?scene=full принудительно (кроме отсутствия WebGL2)', () => {
     expect(chooseMode({ ...base, reducedMotion: true, force: 'full' })).toBe('full');
     expect(chooseMode({ ...base, webgl2: false, force: 'full' })).toBe('static');

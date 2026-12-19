@@ -88,6 +88,10 @@ class Trail {
     this.line.frustumCulled = false;
     this.line.renderOrder = 3;
   }
+  reset(): void {
+    this.hist.length = 0;
+    this.line.visible = false;
+  }
   update(p: Vector3, t: number, opacity: number, lifetime: number): void {
     this.hist.unshift({ p: p.clone(), t });
     if (this.hist.length > TRAIL_POINTS) this.hist.length = TRAIL_POINTS;
@@ -315,6 +319,11 @@ export class DroneRig {
       this.trails.push(t);
       parent.add(t.line);
     }
+  }
+
+  /** Раунд 3 (R3-2): стереть историю следов (после «телепорта» — без линии через весь экран). */
+  resetTrails(): void {
+    for (const t of this.trails) t.reset();
   }
 
   updateTrails(t: number, opacity: number, lifetime: number): void {

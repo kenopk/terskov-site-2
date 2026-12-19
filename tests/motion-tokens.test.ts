@@ -30,14 +30,14 @@ describe('раскладка секций (R9)', () => {
   it('у каждой секции есть сторона текста и дрона, стороны чередуются', () => {
     for (const id of SECTION_IDS) expect(SECTION_LAYOUT[id]).toBeTruthy();
     expect(SECTION_LAYOUT.fact70.droneX).toBe(1);
-    expect(SECTION_LAYOUT.skills.droneX).toBe(-1);
+    expect(SECTION_LAYOUT.skills.droneX).toBe(0); // R45: дрон в центре орбит навыков
   });
 
   it('направление потока = направление перелёта дрона', () => {
     const order = [...SECTION_IDS];
     expect(flowDir(order, 'hero')).toBe(1);
     expect(flowDir(order, 'fact70')).toBe(1); // центр → справа
-    expect(flowDir(order, 'skills')).toBe(-1); // справа → слева
+    expect(flowDir(order, 'skills')).toBe(-1); // справа → центр
     expect(flowDir(order, 'experience')).toBe(1);
     expect(flowDir(order, 'contacts')).toBe(1); // слева → центр
   });

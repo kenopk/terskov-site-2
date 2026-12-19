@@ -45,6 +45,34 @@ async function still(o: MediaOptions, slug: string, kind: 'hero' | 'exploded' | 
   return { src: o.base + outPath, width: meta.width, height: meta.height };
 }
 
+/** Ширины обложек ленты «Все проекты» (R41): 640 и 960 (DPR ≥ 1,5) */
+export const RIBBON_WIDTHS = [640, 960] as const;
+
+/** Обложка ленты: render-hero → WebP 640/960 (кэш .generated/ribbon), srcset; src — 640. */
+async function ribbonCover(o: MediaOptions, slug: string, f: ProjectFile): Promise<ImageRef | undefined> {
+  const src = join(o.root, f.file);
+  if (!existsSync(src)) return undefined;
+  if (!o.outDir) {
+    const meta = await sharp(src).metadata();
+    return { src: o.base + f.path, width: meta.width, height: meta.height };
+  }
+  const out: Array<{ path: string; width: number; height: number }> = [];
+  for (const w of RIBBON_WIDTHS) {
+    const outPath = f.path.replace(/\.(png|jpe?g|webp)$/i, `-${w}.webp`);
+    const cache = join(o.root, '.generated/ribbon', slug, `hero-${w}.webp`);
+    mkdirSync(dirname(cache), { recursive: true });
+    if (!existsSync(cache) || statSync(cache).mtimeMs < statSync(src).mtimeMs) {
+      await sharp(src).resize({ width: w, withoutEnlargement: true }).webp({ quality: 80, alphaQuality: 85 }).toFile(cache);
+    }
+    const meta = await sharp(cache).metadata();
+    mkdirSync(dirname(join(o.outDir, outPath)), { recursive: true });
+    cpSync(cache, join(o.outDir, outPath));
+    out.push({ path: outPath, width: meta.width ?? w, height: meta.height ?? 0 });
+  }
+  const first = out[0]!;
+  return { src: o.base + first.path, srcset: out.map((x) => `${o.base}${x.path} ${x.width}w`).join(', '), width: first.width, height: first.height };
+}
+
 /** Модель на сайте: путь от корня сайта (без base) или null, если файла нет. */
 function model(o: MediaOptions, f: ProjectFile): string | null {
   const src = join(o.root, f.file);
@@ -74,9 +102,10 @@ export async function projectMedia(content: Content, o: MediaOptions): Promise<R
     const hero = await still(o, p.slug, 'hero', p.media.renders.hero);
     const exploded = await still(o, p.slug, 'exploded', p.media.renders.exploded);
     const action = await still(o, p.slug, 'action', p.media.renders.action);
+    const ribbon = await ribbonCover(o, p.slug, p.media.renders.hero);
     if (!m) warn(`! ${where} — нет файла ${p.media.model.file}; витрина покажет ${hero ? 'запасной кадр' : 'нейтральную заглушку'} (положите модель и пересоберите)`);
     else if (!hero) warn(`! content/projects/${p.slug}/project.json: поле model.renders.hero — нет файла ${p.media.renders.hero.file}; без WebGL будет нейтральная заглушка`);
-    out[p.slug] = { model: m, temporary: p.media.temporary, hero, exploded, action };
+    out[p.slug] = { model: m, temporary: p.media.temporary, hero, exploded, action, ribbon };
   }
   return out;
 }

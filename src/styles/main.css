@@ -545,31 +545,6 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
   .project__drawer { grid-column: 1 / -1; }
 }
 
-/* ---------- навыки, опыт, образование ---------- */
-.skills { margin-top: 0.6em; }
-.skills__row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 24px; padding: 14px 0; border-top: 1px solid var(--ink); }
-.skills__row dd { font-weight: 300; }
-@media (min-width: 768px) { .skills__row { grid-template-columns: minmax(9rem, 13rem) minmax(0, 1fr); align-items: baseline; } }
-
-.entry { padding: 20px 0 8px; border-top: 1px solid var(--ink); margin-top: 20px; }
-.section .subhead + .entry, .section .h2 + .entry { margin-top: 1.2em; }
-.entry__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
-.entry__title { font-size: var(--fs-title); font-weight: 400; line-height: 1.2; }
-.entry__text { margin-top: 0.6em; max-width: 40em; }
-.entry .list { max-width: 42em; margin-top: 0.4em; }
-
-/* ---------- контакты ---------- */
-.contacts { margin-top: 0.6em; }
-.contacts__row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 24px; padding: 12px 0; border-top: 1px solid var(--ink); align-items: baseline; }
-.contacts__row a { display: inline-flex; align-items: baseline; gap: 0.35em; min-height: 44px; padding-top: 6px; font-size: var(--fs-title); font-weight: 400; text-decoration: none; }
-.contacts__value { background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; padding-bottom: 2px; overflow-wrap: anywhere; }
-.contacts__row a:hover .arrow, .contacts__row a:focus-visible .arrow { transform: translate(4px, -4px); color: var(--signal); }
-.contacts__pdf-row { margin-top: 24px; }
-.contacts__pdf { display: inline-flex; align-items: center; gap: 0.35em; min-height: 44px; font-weight: 500; font-size: var(--fs-body); }
-.contacts__pdf:hover .arrow { transform: translateY(3px); color: var(--signal); }
-@media (min-width: 768px) { .contacts__row { grid-template-columns: 10rem minmax(0, 1fr); } }
-#contacts { padding-bottom: clamp(140px, 28vh, 300px); }
-
 /* ---------- подвал: плашка во всю ширину, сверху 3 px signal ---------- */
 .site-footer { position: relative; z-index: var(--z-content); font-size: var(--fs-small); }
 .site-footer__bg { position: absolute; inset: 0; z-index: -1; border-top: 3px solid var(--signal); }
@@ -671,7 +646,6 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
   border: 1px solid rgb(11 30 107 / 0.55); background: rgb(var(--plate) / 0.45);
   transform: skewX(calc(-1 * var(--slant)));
 }
-.skills__row dd .chips { margin-top: 2px; }
 .lines { margin-top: 0.5em; max-width: 46em; }
 .lines__item { position: relative; padding: 7px 0 7px 1.1em; font-size: var(--fs-small); line-height: 1.4; border-top: 1px solid rgb(11 30 107 / 0.18); }
 .lines__item::before { content: ''; position: absolute; left: 0; top: 0.95em; width: 0.45em; height: 2px; background: var(--signal); }
@@ -813,6 +787,359 @@ html:not(.js) .showcase__index { margin-top: 0; }
 .projects--compact .project { padding-block: 12px 10px; }
 .projects--compact .project__title { font-size: var(--fs-value); }
 
+/* ==========================================================================
+   Нижние секции v4 «приборы полёта» (R41, R45): docs/design/lower-sections.md, motion — docs/motion/lower-sections.md.
+   Навыки — орбиты вокруг дрона; опыт и образование — маршрут; «Все проекты» — лента-дуга; контакты — каналы.
+   Анимируются только transform/opacity/stroke-dashoffset (src/client/lower.ts); без JS всё видно в покое.
+   ========================================================================== */
+
+/* HUD-уголки (захват/наведение/фокус): signal 2 px, плечо 16, «доводятся» из расширенной рамки */
+.hud-corners {
+  --c: var(--signal); --arm: 16px; --w: 2px;
+  position: absolute; inset: calc(-1 * var(--hud-pad, 10px)); pointer-events: none; opacity: 0; transform: scale(1.06);
+  background:
+    linear-gradient(var(--c), var(--c)) 0 0 / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 0 0 / var(--w) var(--arm),
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 100% 0 / var(--w) var(--arm),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 0 100% / var(--w) var(--arm),
+    linear-gradient(var(--c), var(--c)) 100% 100% / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 100% 100% / var(--w) var(--arm);
+  background-repeat: no-repeat;
+  transition: opacity 0.48s var(--e-release), transform 0.48s var(--e-release);
+}
+.is-active > .hud-corners, .is-check > .hud-corners, .is-locked .hud-corners, :focus-visible > .hud-corners {
+  opacity: 1; transform: none; transition-duration: 0.36s; transition-timing-function: var(--e-snap);
+}
+@media (max-width: 767.98px) { .hud-corners { --arm: 14px; } }
+
+/* стеклянная бирка: параллелограмм 12° (на телефоне — прямоугольник + засечка) */
+.glass-tag { position: relative; isolation: isolate; }
+.glass-tag::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: rgb(var(--plate) / var(--plate-a));
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)); backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85); transition: background-color 0.36s var(--e-snap);
+}
+/* слабая графика (регулятор качества сцены < 0,75): без размытия, плотнее */
+.is-lowfx :is(.glass-tag, .orbit-tag, .waypoint__bg, .ribbon__tag)::after,
+.is-lowfx .waypoint__bg::before { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: rgb(var(--plate) / 0.78); }
+
+/* ---------- навыки: орбиты (R45) ---------- */
+.skills-orbit { padding-block: clamp(24px, 5vh, 56px) clamp(32px, 6vh, 72px); }
+.skills-orbit__frame { position: relative; }
+.skills-orbit__head { position: relative; z-index: 3; }
+.skills-orbit__plate .h2 { margin-bottom: 0; }
+.skills-orbit__plate .plate__body { padding-bottom: calc(var(--pad) - 8px); }
+.skills-orbit__stage { position: relative; container-type: inline-size; margin: 12px 12px 0; }
+/* мини-прибор (список): дрон + 2 орбиты + 7 точек; SVG в режиме slice показывает обе орбиты целиком */
+.skills-orbit__instrument { position: relative; width: 100%; max-width: 560px; aspect-ratio: 2.3; margin-inline: auto; pointer-events: none; }
+.skills-orbit__rings { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+.orbit-ring path { fill: none; }
+.orbit-ring__halo { stroke: rgb(var(--plate) / 0.55); stroke-width: 3.5; }
+.orbit-ring__line { stroke: var(--ink); stroke-width: 1.25; stroke-opacity: 0.55; stroke-dasharray: 2 7; }
+.orbit-ring__draw { stroke: transparent; stroke-width: 1.25; }
+.orbit-ticks line { stroke: var(--ink); stroke-width: 1.25; opacity: 0.45; }
+.orbit-beam { pointer-events: none; }
+.orbit-beam__rot { opacity: 0; }
+.orbit-lead { stroke: var(--ink); stroke-width: 1.25; stroke-opacity: 0.75; transition: stroke-opacity 0.48s var(--e-release), stroke-width 0.36s var(--e-snap); }
+.orbit-node__halo { fill: rgb(var(--plate)); }
+.orbit-node__ring { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.orbit-node__core { fill: var(--signal); transition: transform 0.36s var(--e-snap); }
+.orbit-node__mid { fill: #fff; }
+.orbit-node__pulse { fill: none; stroke: var(--signal); stroke-width: 1.5; opacity: 0; transform-box: fill-box; transform-origin: 50% 50%; }
+.orbit-node.is-active .orbit-node__core { transform: scale(1.375); }
+.orbit-node.is-active .orbit-node__pulse { animation: orbit-pulse 1.2s var(--e-exit) infinite; }
+.orbit-node.is-active .orbit-node__pulse--2 { animation-delay: 0.3s; }
+@keyframes orbit-pulse { from { opacity: 0.7; transform: scale(0.3); } to { opacity: 0; transform: scale(1); } }
+.orbit-lead.is-active { stroke-width: 2; stroke-opacity: 1; }
+.skills-orbit.has-active .orbit-lead:not(.is-active) { stroke-opacity: 0.35; }
+.orbit-ticks, .orbit-leads, .orbit-beam { display: none; }
+.waypoint .lines { columns: auto; max-width: none; }
+/* станция дрона (С-ФС27/28): невидимый слот — центр и размах; в списке — в мини-приборе */
+.skills-orbit__drone { position: absolute; left: 50%; top: 61.2%; width: 52%; height: 1px; translate: -50% -50%; pointer-events: none; }
+.skills-orbit__still { display: none; position: absolute; left: 50%; top: 61.2%; width: 50%; height: auto; translate: -50% -50%; }
+html:not(.js) .skills-orbit__still, .no-scene .skills-orbit__still { display: block; }
+
+/* список (телефон, планшет, низкое окно): одна стеклянная плашка, вертикальная «орбита», узлы-точки */
+.skills-orbit__groups { position: relative; isolation: isolate; margin: 8px 0 0; padding: 18px 16px 22px 0; }
+.skills-orbit__bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.skills-orbit__bg::before {
+  content: ''; position: absolute; inset: 0; background: rgb(var(--plate) / var(--plate-a));
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)); backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85);
+}
+.skills-orbit__bg::after { content: ''; position: absolute; left: 22px; top: -9px; width: 6px; height: 18px; background: var(--signal); transform: skewX(calc(-1 * var(--slant))); }
+.orbit-col { position: relative; padding-left: 52px; }
+.orbit-col::before { content: ''; position: absolute; left: 30px; top: 6px; bottom: 6px; border-left: 1.25px dashed rgb(11 30 107 / 0.55); }
+.orbit-col--outer { margin-top: 6px; }
+.orbit-col__label { padding: 8px 0 2px; font-size: var(--fs-small); font-weight: 500; letter-spacing: 0.02em; opacity: 0.8; }
+.orbit-tag { position: relative; padding: 10px 0 8px; }
+.orbit-tag::before {
+  content: ''; position: absolute; left: -26.5px; top: 15px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--signal); box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px rgb(var(--plate));
+}
+.orbit-tag[data-orbit='outer']::before { background: radial-gradient(circle, #fff 0 1.6px, var(--signal) 2px); }
+.orbit-tag__label { margin-bottom: 6px; }
+.orbit-tag .chips { gap: 6px; }
+.orbit-tag .hud-corners { --hud-pad: 6px; }
+@media (min-width: 768px) {
+  .skills-orbit__stage { margin-inline: var(--margin); }
+  .skills-orbit__groups { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; padding-right: 24px; }
+  .orbit-col--outer { margin-top: 0; }
+}
+
+/* орбиты (широкое и высокое окно): липкий кадр 100svh в секции 170svh, коробка 1440×900 (cqw) */
+@media (min-width: 1280px) and (min-height: 760px) and (orientation: landscape) {
+  .skills-orbit { height: 170svh; padding: 0; }
+  .skills-orbit__frame { position: sticky; top: 0; height: 100svh; overflow: clip; display: flex; align-items: center; justify-content: center; }
+  .skills-orbit__head { position: absolute; left: 0; top: calc(var(--header-h) + 8px); }
+  .skills-orbit__plate.plate--left { width: auto; padding-right: 0; }
+  .skills-orbit__plate .plate__body { padding: 18px 64px 22px var(--margin); }
+  .skills-orbit__plate .h2 { font-size: min(var(--fs-h2), 11svh); }
+  .skills-orbit__stage { flex: none; width: min(100vw, 160svh); aspect-ratio: 1440 / 900; margin: 0; }
+  .skills-orbit__instrument { position: absolute; inset: 0; max-width: none; aspect-ratio: auto; margin: 0; }
+  .orbit-ticks, .orbit-leads, .orbit-beam { display: inline; }
+  .skills-orbit__drone { top: 57.8%; width: 32.64%; }
+  .skills-orbit__still { top: 57.8%; width: 36%; }
+  .skills-orbit__groups { position: absolute; inset: 0; margin: 0; padding: 0; display: block; }
+  .skills-orbit__bg { display: none; }
+  .orbit-col, .orbit-col__list { display: contents; }
+  .orbit-col::before { content: none; }
+  /* подписи орбит — мелко у левых концов эллипсов (между орбитами и снаружи) */
+  .orbit-col__label { position: absolute; top: 34.8cqw; padding: 0; translate: -100% 0; font-size: 13px; font-style: oblique 12deg; font-weight: 400; opacity: 0.85; text-shadow: 0 0 6px rgb(var(--plate)), 0 0 2px rgb(var(--plate)); }
+  .orbit-col__label--inner { left: 26.4cqw; }
+  .orbit-col__label--outer { left: 7.7cqw; }
+  .orbit-tag { position: absolute; left: var(--tx); width: var(--tw); padding: 12px 16px 14px 22px; }
+  .orbit-tag--up { bottom: var(--tb); }
+  .orbit-tag--down { top: var(--tt); }
+  .orbit-tag::before { content: none; }
+  .orbit-tag::after {
+    content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background: rgb(var(--plate) / var(--plate-a)); transform: skewX(calc(-1 * var(--slant)));
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)); backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85); transition: background-color 0.36s var(--e-snap);
+  }
+  .orbit-tag--up::after { border-bottom: 1.5px solid var(--ink); }
+  .orbit-tag--down::after { border-top: 1.5px solid var(--ink); }
+  .orbit-tag.is-active::after { background-color: rgb(var(--plate) / 0.8); }
+  .orbit-tag .hud-corners { --hud-pad: 10px; }
+  .orbit-tag__label { font-size: 16px; }
+  .orbit-tag .chip { font-size: 14px; min-height: 28px; }
+}
+
+/* ---------- опыт и образование: маршрут (R41) ---------- */
+.route-band { position: relative; }
+.route { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 1; }
+.route path { fill: none; }
+.route__past-halo { stroke: rgb(var(--plate) / 0.7); stroke-width: 6; stroke-linecap: round; }
+.route__past { stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; }
+.route__core { stroke: var(--signal); stroke-width: 1; stroke-linecap: round; }
+.route__future { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 10 8; }
+.route__branch { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 6; }
+.route__runway { stroke: var(--ink); stroke-width: 1.5; }
+.route__plane { display: none; position: absolute; left: 0; top: 0; z-index: 3; width: 30px; height: 20px; color: var(--signal); pointer-events: none; will-change: transform; }
+.route__plane svg { display: block; width: 100%; height: 100%; fill: currentColor; stroke: var(--ink); stroke-width: 1; overflow: visible; }
+.js .route-band.is-built .route__plane { display: block; }
+.route-sec { padding-block: clamp(24px, 5vh, 56px) 0; }
+.route-sec + .route-sec { padding-top: clamp(40px, 8vh, 96px); }
+.route-sec__plate .h2 { margin-bottom: 0.1em; }
+.route-sec__plate .subhead { margin-top: 0.5em; }
+.route__list { position: relative; z-index: 2; display: grid; gap: 28px; margin-top: 28px; padding: 0 12px 0 52px; }
+.waypoint { position: relative; padding-top: 46px; }
+.waypoint__pin { position: absolute; left: -22px; top: 22px; width: 0; height: 0; z-index: 2; }
+.waypoint__mark { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; }
+.waypoint__mark::before {
+  content: ''; position: absolute; inset: 2px; transform: rotate(45deg);
+  background: radial-gradient(circle, rgb(var(--plate)) 0 26%, var(--signal) 28%); border: 1.5px solid var(--ink);
+}
+[data-hollow] .waypoint__mark::before { background: radial-gradient(circle, var(--ink) 0 14%, rgb(var(--plate)) 16%); }
+/* «сейчас» — текущая роль (решение руководителя): два кольца у вехи */
+.waypoint__mark::after { content: ''; position: absolute; inset: -12px; border-radius: 50%; border: 1.5px solid rgb(255 79 0 / 0.6); outline: 1px solid rgb(255 79 0 / 0.25); outline-offset: 11px; opacity: 0; }
+[data-now] .waypoint__mark::after { opacity: 1; }
+.js [data-now].is-on .waypoint__mark::after { animation: now-ring 2.4s var(--e-release) infinite; }
+@keyframes now-ring { 0% { transform: scale(0.6); opacity: 1; } 80%, 100% { transform: scale(1.25); opacity: 0; } }
+.waypoint__tick { display: none; }
+.waypoint__date {
+  position: absolute; left: 20px; top: 0; translate: 0 -55%; white-space: nowrap;
+  font-size: 28px; font-weight: 200; font-style: oblique 12deg; line-height: 1; letter-spacing: -0.01em;
+  padding: 0.12em 0.3em; background: radial-gradient(closest-side, rgb(var(--plate) / 0.56), rgb(var(--plate) / 0));
+}
+.waypoint__card { position: relative; isolation: isolate; padding: 20px 18px 22px; }
+.waypoint__bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.waypoint__bg::before {
+  content: ''; position: absolute; inset: 0; background: rgb(var(--plate) / var(--plate-a));
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)); backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85); transition: background-color 0.36s var(--e-snap);
+}
+.waypoint__bg::after { content: ''; position: absolute; left: 16px; top: -9px; width: 6px; height: 18px; background: var(--signal); transform: skewX(calc(-1 * var(--slant))); }
+.waypoint__card:hover .waypoint__bg::before { background-color: rgb(var(--plate) / 0.8); }
+.waypoint__title { font-size: var(--fs-title); font-weight: 400; line-height: 1.2; }
+.waypoint__period { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; }
+.waypoint__now {
+  display: inline-flex; align-items: center; gap: 0.4em; padding: 1px 0.6em 2px; font-size: var(--fs-small); font-style: normal; font-weight: 500;
+  color: rgb(var(--plate)); background: var(--ink); box-shadow: inset 0 -1.5px 0 var(--signal);
+}
+.waypoint__now::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
+.waypoint__text { margin-top: 0.7em; font-size: var(--fs-body); max-width: 34em; }
+.route__tags { margin-top: 14px; }
+.route__tag-row + .route__tag-row { margin-top: 10px; }
+.route__tag-row dt { font-size: var(--fs-small); margin-bottom: 5px; }
+.waypoint__more {
+  display: inline-flex; align-items: center; gap: 0.35em; min-height: 44px; margin-top: 10px; padding: 0; border: 0; background: none;
+  cursor: pointer; font: inherit; font-size: var(--fs-small); font-weight: 500; color: var(--ink);
+  text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px;
+}
+.waypoint__more[aria-expanded='true'] .waypoint__more-open, .waypoint__more[aria-expanded='false'] .waypoint__more-close { display: none; }
+.waypoint__chevron { transition: transform 0.36s var(--e-release); }
+.waypoint__more[aria-expanded='true'] .waypoint__chevron { transform: rotate(180deg); transition: transform 0.36s var(--e-snap); }
+.waypoint__drawer { display: grid; grid-template-rows: 1fr; }
+.js .waypoint__drawer { grid-template-rows: 0fr; transition: grid-template-rows 0.36s var(--e-release); }
+.js .waypoint__drawer.is-open { grid-template-rows: 1fr; transition: grid-template-rows 0.6s var(--e-enter); }
+.waypoint__drawer > .lines { overflow: hidden; min-height: 0; margin-top: 0; }
+.js .waypoint__drawer.is-open .lines__item { animation: drawer-in 0.36s var(--e-snap) both 0.12s; }
+/* без JS — вертикальная линия маршрута по вехам (CSS) */
+html:not(.js) .route__list::before { content: ''; position: absolute; left: 29px; top: 0; bottom: 0; border-left: 2.5px solid var(--ink); }
+
+@media (min-width: 1024px) {
+  .route__list { gap: clamp(48px, 9vh, 110px); margin-top: clamp(40px, 8vh, 96px); padding: 0 var(--margin); }
+  .waypoint { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); padding-top: 0; }
+  .waypoint__card { grid-column: var(--c0) / var(--c1); grid-row: 1; padding: 26px 30px 28px 34px; }
+  .waypoint__pin { position: relative; left: auto; top: auto; grid-column: var(--c0); grid-row: 1; align-self: center; justify-self: start; translate: -70px 0; }
+  .waypoint__mark { left: -11px; top: -11px; width: 22px; height: 22px; }
+  [data-now] .waypoint__mark { left: -13px; top: -13px; width: 26px; height: 26px; }
+  .waypoint__tick { display: block; position: absolute; left: 11px; top: -0.6px; width: 59px; height: 1.25px; background: var(--ink); }
+  .waypoint__date { left: auto; right: 30px; top: 18px; translate: none; font-size: clamp(1.75rem, 1.06rem + 2.86vw, 4rem); }
+  .waypoint__bg::before { transform: skewX(calc(-1 * var(--slant))); border-left: 3px solid var(--signal); }
+  .waypoint__bg::after { content: none; }
+  .waypoint__card .waypoint__title, .waypoint__card .waypoint__period { max-width: 30em; }
+  html:not(.js) .route__list::before { content: none; }
+}
+
+/* ---------- «Все проекты»: лента-дуга (R41) ---------- */
+.showcase__index { padding-inline: 0; }
+.showcase__index-plate .showcase__index-title { margin-bottom: 0; }
+.showcase__index-plate .plate__body { padding-bottom: calc(var(--pad) - 8px); }
+@media (min-width: 768px) { .showcase__index-plate.plate--left { width: auto; } .showcase__index-plate .plate__body { padding-right: 72px; } }
+.ribbon { position: relative; margin-top: 8px; }
+.ribbon__track {
+  position: relative; display: flex; gap: 36px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x mandatory;
+  padding: 52px calc(50% - 150px) 140px; scrollbar-width: none; outline-offset: -4px;
+}
+.ribbon__track::-webkit-scrollbar { display: none; }
+.ribbon__track.is-dragging { scroll-snap-type: none; cursor: grabbing; user-select: none; }
+@media (hover: hover) and (pointer: fine) { .js .ribbon__track { cursor: grab; } }
+.ribbon__card { position: relative; flex: 0 0 300px; scroll-snap-align: center; --ry: 0px; --rs: 1; --rr: 0deg; }
+.ribbon__card > article { position: relative; display: flex; flex-direction: column; height: 100%; }
+.ribbon__figure {
+  position: relative; display: block; width: 100%; aspect-ratio: 300 / 198; margin: 0;
+  transform: translateY(var(--ry)) rotate(var(--rr)) scale(var(--rs)); transition: translate 0.36s var(--e-snap);
+}
+.ribbon__card.is-active .ribbon__figure { translate: 0 -8px; }
+.ribbon__figure img { position: relative; display: block; width: 100%; height: 100%; object-fit: contain; }
+.ribbon__orbit { position: absolute; left: 8%; right: 8%; bottom: 4%; height: 22%; border: 1.25px dashed rgb(11 30 107 / 0.45); border-radius: 50%; background: radial-gradient(closest-side, rgb(11 30 107 / 0.14), transparent); }
+.ribbon__figure--cover { display: flex; align-items: center; padding: 16px 20px; }
+.ribbon__cover-frame {
+  --c: rgb(11 30 107 / 0.55); --arm: 18px; --w: 1.5px; position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(var(--c), var(--c)) 0 0 / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 0 0 / var(--w) var(--arm),
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 100% 0 / var(--w) var(--arm),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 0 100% / var(--w) var(--arm),
+    linear-gradient(var(--c), var(--c)) 100% 100% / var(--arm) var(--w), linear-gradient(var(--c), var(--c)) 100% 100% / var(--w) var(--arm);
+  background-repeat: no-repeat;
+}
+.ribbon__title--cover {
+  position: relative; font-size: var(--cover-fs, 30px); font-weight: 250; font-style: oblique 12deg; line-height: 1.04; letter-spacing: -0.015em;
+  text-wrap: balance; overflow-wrap: anywhere; padding: 0.15em 0.25em; background: radial-gradient(closest-side, rgb(var(--plate) / 0.56), rgb(var(--plate) / 0));
+}
+.ribbon__lock { position: absolute; inset: -8px -10px; pointer-events: none; z-index: 2; }
+.ribbon__lock .hud-corners { --hud-pad: 0px; }
+.ribbon__tab {
+  position: absolute; left: 50%; top: -30px; translate: -50% 0; padding: 2px 10px 4px; white-space: nowrap;
+  font-size: 13px; font-weight: 500; background: rgb(var(--plate) / 0.86); box-shadow: inset 0 -1.5px 0 var(--signal);
+  opacity: 0; transition: opacity 0.24s var(--e-release);
+}
+.ribbon__card.is-locked .ribbon__tab { opacity: 1; transition: opacity 0.36s var(--e-snap) 0.06s; }
+.ribbon__tag {
+  position: relative; isolation: isolate; flex: 1; margin-top: 10px; padding: 14px 20px 16px;
+  transform: translateY(var(--ry)) scale(var(--rs)); transform-origin: 50% 0;
+}
+.ribbon__tag::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: rgb(var(--plate) / var(--plate-a)); transform: skewX(calc(-1 * var(--slant)));
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)); backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85); transition: background-color 0.36s var(--e-snap);
+}
+.ribbon__card.is-locked .ribbon__tag::after { background-color: rgb(var(--plate) / 0.8); border-left: 3px solid var(--signal); }
+.ribbon__title { font-size: var(--fs-value); font-weight: 400; line-height: 1.25; }
+.ribbon__title a { text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; }
+.ribbon__title a:hover { background-size: 100% 2px; }
+.ribbon__status { margin-top: 4px; font-size: var(--fs-small); }
+.ribbon__chips { margin-top: 8px; gap: 5px 6px; }
+.ribbon__chips .chip { min-height: 26px; font-size: 13px; }
+.ribbon__act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; font-size: var(--fs-small); }
+.ribbon__repo { display: inline-flex; align-items: center; gap: 0.35em; min-height: 44px; font-weight: 500; text-decoration: none; }
+.ribbon__repo .arrow, .ribbon__toggle .arrow { transition: transform 0.36s var(--e-snap), color 0.24s; }
+.ribbon__repo:hover .arrow, .ribbon__repo:focus-visible .arrow { transform: translate(3px, -3px); color: var(--signal); }
+.ribbon__toggle { display: inline-flex; align-items: center; gap: 0.35em; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-weight: 500; color: var(--ink); }
+.ribbon__drawer { flex-basis: 100%; }
+.ribbon__soon { font-size: var(--fs-small); }
+.ribbon__controls { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; margin-top: -84px; padding-inline: var(--margin); }
+.ribbon__controls[hidden] { display: none; }
+.ribbon__btn {
+  position: relative; display: grid; place-items: center; width: 56px; height: 56px; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--ink); isolation: isolate;
+}
+.ribbon__btn::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; transform: skewX(calc(-1 * var(--slant)));
+  background: rgb(var(--plate) / 0.7); border: 1.5px solid var(--ink);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
+}
+.ribbon__btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; transition: transform 0.36s var(--e-snap); }
+.ribbon__btn:hover svg { color: var(--signal); }
+.ribbon__btn[data-ribbon-prev]:hover svg { transform: translateX(-3px); }
+.ribbon__btn[data-ribbon-next]:hover svg { transform: translateX(3px); }
+.ribbon__btn:disabled { cursor: default; opacity: 0.45; }
+.ribbon__rail { position: relative; flex: 1; height: 1px; margin-left: 12px; background: rgb(11 30 107 / 0.45); }
+.ribbon__runner { position: absolute; left: 0; top: -1.5px; height: 4px; width: var(--rw, 20%); background: var(--signal); transform: translateX(var(--rx, 0px)); transform-origin: 0 50%; }
+@media (max-width: 767.98px) {
+  .ribbon__track { gap: 24px; padding: 44px calc(50% - 39vw) 96px; }
+  .ribbon__card { flex-basis: 78vw; }
+  .ribbon__tag::after { transform: none; }
+  .ribbon__controls { margin-top: -56px; }
+  .ribbon__btn { width: 48px; height: 48px; }
+}
+
+/* ---------- контакты: каналы связи (R41) ---------- */
+.contacts-sec { padding-bottom: clamp(140px, 28vh, 300px); }
+.channels { margin-top: 0.5em; }
+.channel { position: relative; display: block; min-height: 44px; padding: 10px 0 12px; text-decoration: none; color: var(--ink); }
+.channel .hud-corners { --hud-pad: 4px; inset: 0 -12px 0 -12px; }
+.channel__label { display: block; font-size: var(--fs-small); }
+.channel__line { display: inline-flex; align-items: baseline; gap: 0.28em; max-width: 100%; }
+.channel__value {
+  font-size: min(clamp(1.5rem, 0.9rem + 2.6vw, 3rem), calc((100vw - 112px) / (var(--chars, 16) * 0.56)));
+  font-weight: 250; font-style: oblique 12deg; line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere;
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0 2px no-repeat; transition: background-size 0.48s var(--e-release); padding-bottom: 2px;
+}
+.channel__line .arrow { width: 0.5em; height: 0.5em; font-size: min(clamp(1.5rem, 0.9rem + 2.6vw, 3rem), 10vw); }
+.channel:hover .channel__value, .channel:focus-visible .channel__value { background-size: 100% 2px; transition: background-size 0.36s var(--e-snap); }
+.channel:hover .arrow, .channel:focus-visible .arrow { transform: translate(0.16em, -0.16em); color: var(--signal); }
+.channel:active .hud-corners { opacity: 1; transform: none; transition-duration: 0.12s; }
+.channel:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
+.channel-pdf-row { margin-top: 26px; }
+.channel-pdf {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 0.45em; min-height: 52px; min-width: min(300px, 100%);
+  padding: 0 1.6em; font-size: 18px; font-weight: 500; color: rgb(var(--plate)); text-decoration: none; isolation: isolate;
+}
+.channel-pdf::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--ink); transform: skewX(calc(-1 * var(--slant))); transition: background-color 0.24s var(--e-snap); }
+.channel-pdf:hover::before { background: #16307f; }
+.channel-pdf:hover .arrow { transform: translateY(3px); color: var(--signal); }
+.channel-pdf:active { transform: scale(0.97); }
+@media (min-width: 768px) {
+  .contacts-sec__plate.plate--center { width: min(800px, 66vw); }
+  /* «лесенка» по скосу плашки: ряд выше — правее на rowH·tan 12° */
+  .channel { padding: 14px 0 16px; transform: translateX(calc(var(--i, 0) * 20px)); }
+  .channel-pdf { min-height: 56px; min-width: 360px; }
+}
+
 /* ---------- управление движением (R31): «Включить анимацию» / «Пауза анимации» ---------- */
 .motion-ctl { position: fixed; left: var(--margin); bottom: 16px; z-index: var(--z-header); display: flex; gap: 8px; }
 .motion-ctl__btn {
@@ -851,8 +1178,29 @@ html:not(.js) .showcase__index { margin-top: 0; }
 }
 @media (forced-colors: active) {
   .plate__bg::before, .site-header__bg::before, .site-footer__bg::before, .callout, .drone__temp, .hero__haze, .preloader__bg::before,
-  .motion-ctl__btn::before, .chip::before, .exhibit__tag::before, .exhibit__repo::before {
+  .motion-ctl__btn::before, .chip::before, .exhibit__tag::before, .exhibit__repo::before,
+  .glass-tag::after, .skills-orbit__bg::before, .orbit-tag::after, .waypoint__bg::before, .ribbon__tag::after, .ribbon__btn::before {
     background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none; forced-color-adjust: none;
   }
   .hero__haze { display: none; }
+}
+@media (min-width: 1280px) and (min-height: 760px) and (orientation: landscape) and (hover: hover) and (pointer: fine) {
+  .orbit-node { pointer-events: all; }
+}
+
+/* С-ФС24 (R40): витрина в портрете (stacked) — компактная плашка ≤ 45 % высоты окна (390×844: ≈ 360 px),
+   чтобы модели оставалась полоса от шапки до плашки; подзаголовок и строка-суть короче, отступы меньше.
+   С-ФС26 (QA R3-1): запасные кадры не уходят под шапку и не режутся сверху — поле 4 %, без сдвига по прокрутке. */
+@media (max-width: 767.98px), (orientation: portrait) {
+  .exhibit__plate .plate__body { padding: 16px var(--margin) 18px; }
+  .exhibit__title { font-size: clamp(1.75rem, calc((100vw - 2 * var(--margin)) / 9), 2.6rem); }
+  .exhibit__subtitle { margin-top: 0.4em; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .exhibit__lead { margin-top: 0.45em; font-size: var(--fs-small); line-height: 1.35; }
+  .exhibit__meta { margin-top: 10px; gap: 6px 10px; }
+  .exhibit__tags .exhibit__tag:nth-child(n + 4) { display: none; }
+  .exhibit__actions { margin-top: 10px; }
+  .exhibit__rail { margin-top: 12px; }
+  .exhibit__stage { top: calc(var(--header-h) + 16px); }
+  .exhibit__still { inset: 4% 3%; max-width: 94%; max-height: 92%; }
+  html:not(.motion-reduced) .exhibit__still { transform: rotate(calc((var(--p, 0) - 0.5) * -4deg)) scale(calc(0.95 + var(--p, 0) * 0.05)); }
 }

@@ -2,7 +2,7 @@
  * Прозрачный отказ (R31): window.__scene = { status, reason, details, … } + console.warn с причиной;
  * видимая плашка — при ?debug или по трём нажатиям D подряд (за 1,5 с).
  */
-import type { ModeReason, Quality, SceneMode } from './core/mode.ts';
+import type { ModeReason, Quality, SceneMode, SceneProfile } from './core/mode.ts';
 
 export type SceneStatusName = 'starting' | 'running' | 'static' | 'failed';
 
@@ -34,6 +34,8 @@ export interface SceneStatus {
   details: string;
   mode: SceneMode | null;
   quality: Quality | null;
+  /** R40: профиль полной сцены (lite — телефон/планшет) */
+  profile?: SceneProfile;
   /** уровень снижения качества по fps (0 — без снижения) */
   qualityLevel: number;
   /** R38: текущее качество — pixelRatio, доля разрешения неба, небо раз в N кадров, fps окна замера (передний план) */
@@ -90,7 +92,7 @@ export class StatusBoard {
     this.render();
   }
 
-  patch(p: Partial<Pick<SceneStatus, 'mode' | 'quality' | 'qualityLevel' | 'drone' | 'q'>>): void {
+  patch(p: Partial<Pick<SceneStatus, 'mode' | 'profile' | 'quality' | 'qualityLevel' | 'drone' | 'q'>>): void {
     Object.assign(this.s, p);
     this.render();
   }
@@ -146,7 +148,7 @@ export class StatusBoard {
     this.plate.textContent = [
       `сцена: ${s.status} · причина: ${s.reason}`,
       s.details ? `  ${s.details}` : '',
-      `режим ${s.mode ?? '—'} · качество ${s.quality ?? '—'} (уровень ${s.qualityLevel}) · дрон ${s.drone}`,
+      `режим ${s.mode ?? '—'}${s.profile ? ` (${s.profile})` : ''} · качество ${s.quality ?? '—'} (уровень ${s.qualityLevel}) · дрон ${s.drone}`,
       s.q ? `  dpr ${s.q.dpr} · небо ${s.q.sky}${s.q.skyEvery > 1 ? ' через кадр' : ''} · fps ${Number.isFinite(s.q.fps) ? s.q.fps : '—'} (передний план)` : '',
       sc ? `витрина:\n${sc}` : '',
       `последние события:\n${s.events.slice(-5).map((e) => `  ${(e.t / 1000).toFixed(1)} с ${e.status}/${e.reason} ${e.details}`).join('\n')}`,

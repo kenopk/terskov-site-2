@@ -32,6 +32,8 @@ export interface GovernorOpts {
   low?: boolean;
   /** десктоп: небо не ниже 0,5 разрешения CSS-пикселя */
   desktop?: boolean;
+  /** R40: облегчённый профиль (телефон/планшет) — своя короткая лестница liteLadder */
+  lite?: boolean;
   /** кадры длиннее — паузы, не считаются, мс */
   gapMs?: number;
   /** сколько мс запаса до возврата */
@@ -79,8 +81,27 @@ export function qualityLadder(dprStart: number, minDpr: number, step: number, de
   return uniq;
 }
 
+/**
+ * R40: лестница облегчённого профиля (телефон/планшет): pixelRatio не выше 1,5, небо 0,3 разрешения холста
+ * (и не шире 960 px — SkyPass), затем dpr 1,25 → 1, небо 0,25, небо через кадр.
+ */
+export const LITE = { dprMax: 1.5, sky: 0.3, skyLow: 0.25, cloudSteps: 18 } as const;
+
+export function liteLadder(dprStart: number, minDpr = 1): QualityState[] {
+  const out: QualityState[] = [];
+  let dpr = Math.min(LITE.dprMax, Math.max(minDpr, dprStart));
+  out.push({ dpr, skyScale: LITE.sky, skyEvery: 1, level: 0 });
+  while (dpr - 0.25 >= minDpr - 1e-6) {
+    dpr = Math.round((dpr - 0.25) * 100) / 100;
+    out.push({ dpr, skyScale: LITE.sky, skyEvery: 1, level: 0 });
+  }
+  out.push({ dpr, skyScale: LITE.skyLow, skyEvery: 1, level: 0 });
+  out.push({ dpr, skyScale: LITE.skyLow, skyEvery: 2, level: 0 });
+  return out.map((s, i) => ({ ...s, level: i }));
+}
+
 export class QualityGovernor {
-  private readonly o: Required<Omit<GovernorOpts, 'low' | 'desktop'>> & { low: boolean; desktop: boolean };
+  private readonly o: Required<Omit<GovernorOpts, 'low' | 'desktop' | 'lite'>> & { low: boolean; desktop: boolean; lite: boolean };
   readonly ladder: QualityState[];
   private idx: number;
   private readonly minIdx: number;
@@ -100,10 +121,15 @@ export class QualityGovernor {
       probeMs: 15000,
       low: false,
       desktop: false,
+      lite: false,
       ...o,
     } as QualityGovernor['o'];
-    this.ladder = qualityLadder(o.dprStart, o.minDpr, o.step, Boolean(o.desktop));
-    if (o.low) {
+    this.ladder = o.lite ? liteLadder(o.dprStart, Math.max(1, o.minDpr)) : qualityLadder(o.dprStart, o.minDpr, o.step, Boolean(o.desktop));
+    if (o.lite) {
+      // слабый телефон — сразу dpr 1
+      const i = o.low ? this.ladder.findIndex((s) => s.dpr <= 1 + 1e-6) : 0;
+      this.idx = i >= 0 ? i : 0;
+    } else if (o.low) {
       // dpr 1 (или минимум) и небо на ступень ниже (на десктопе — не ниже 0,5)
       const d1 = Math.max(o.minDpr, Math.min(1, o.dprStart));
       const i = this.ladder.findIndex((s) => s.dpr <= d1 + 1e-6 && s.skyEvery === 1 && (o.desktop ? true : s.skyScale <= 0.35 + 1e-6));
@@ -174,10 +200,73 @@ export class QualityGovernor {
     return null;
   }
 
+  /** R40 (LowFpsWatch): сразу на нижнюю ступень. Возвращает новое состояние или null, если уже там. */
+  toBottom(): QualityState | null {
+    if (this.exhausted) return null;
+    this.idx = this.ladder.length - 1;
+    this.afterChange();
+    return this.state;
+  }
+
   private afterChange(): void {
     this.win = [];
     this.headroomMs = 0;
     this.levelMs = 0;
     this.cooldownMs = 1000;
+  }
+}
+
+export interface LowFpsOpts {
+  /** порог, кадров/с (ниже — «медленно») */
+  fps?: number;
+  /** сколько мс подряд медленно, чтобы сработать */
+  holdMs?: number;
+  /** первые мс работы не считаются (компиляция шейдеров, PMREM, загрузка моделей) */
+  graceMs?: number;
+  /** кадры длиннее — паузы (троттлинг фонового окна), не считаются, мс */
+  gapMs?: number;
+  /** окно усреднения, кадров */
+  window?: number;
+}
+
+export type LowFpsVerdict = 'ok' | 'to-bottom' | 'static';
+
+/**
+ * R40: устойчиво низкий fps → сначала сразу нижняя ступень качества, а если и там ≥ holdMs медленно — статичный режим.
+ * Счёт только кадров переднего плана (скрытая вкладка и паузы > gapMs не считаются), первые graceMs — не считаются.
+ * «Медленно» — среднее окна дольше 1000/fps мс; «быстро» (≥ fps + 2) обнуляет счёт, между — счёт тает вдвое быстрее.
+ */
+export class LowFpsWatch {
+  private readonly o: Required<LowFpsOpts>;
+  private win: number[] = [];
+  private clockMs = 0;
+  private slowMs = 0;
+  private fired = false;
+
+  constructor(o: LowFpsOpts = {}) {
+    this.o = { fps: 24, holdMs: 4000, graceMs: 3000, gapMs: 250, window: 20, ...o };
+  }
+
+  /** сколько мс подряд медленно (для отладки и тестов) */
+  get slow(): number {
+    return this.slowMs;
+  }
+
+  frame(deltaMs: number, hidden: boolean, atBottom: boolean): LowFpsVerdict {
+    if (this.fired || hidden || !(deltaMs > 0) || deltaMs > this.o.gapMs) return 'ok';
+    this.clockMs += deltaMs;
+    this.win.push(deltaMs);
+    if (this.win.length > this.o.window) this.win.shift();
+    if (this.clockMs < this.o.graceMs || this.win.length < this.o.window) return 'ok';
+    const mean = this.win.reduce((a, b) => a + b, 0) / this.win.length;
+    if (mean > 1000 / this.o.fps) this.slowMs += deltaMs;
+    else if (mean < 1000 / (this.o.fps + 2)) this.slowMs = 0;
+    else this.slowMs = Math.max(0, this.slowMs - 2 * deltaMs);
+    if (this.slowMs < this.o.holdMs) return 'ok';
+    this.slowMs = 0;
+    this.win = [];
+    if (!atBottom) return 'to-bottom';
+    this.fired = true;
+    return 'static';
   }
 }

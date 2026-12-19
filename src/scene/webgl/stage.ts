@@ -20,6 +20,8 @@ import { SkyPass } from './sky-pass.ts';
 import { DroneRig } from './drone.ts';
 import type { SkyUniforms } from '../sky/sky-model.ts';
 import { SKY_GEOMETRY } from '../sky/presets.ts';
+import { cloudShadow, type SkyBasis } from '../core/cloud-shadow.ts';
+import { LITE } from '../core/quality.ts';
 
 export interface StageOpts {
   host: HTMLElement;
@@ -27,6 +29,8 @@ export interface StageOpts {
   vfovDeg: number;
   /** false — фон страницы фото (background.mode: image): холст прозрачный, неба нет, только дрон */
   skyEnabled: boolean;
+  /** R40: облегчённый профиль (телефон/планшет): pixelRatio ≤ 1,5, цель неба ≤ 640 px, меньше шагов марша облаков */
+  lite?: boolean;
   onFail(reason: string): void;
 }
 
@@ -68,6 +72,10 @@ export class Stage {
   readonly overlays: OverlayPass[] = [];
   width = 1;
   height = 1;
+  readonly lite: boolean;
+  /** базис лучей неба последнего кадра (R42: тень дрона на облаках) */
+  private basis: SkyBasis | null = null;
+  private skyAlt = 1;
 
   constructor(o: StageOpts) {
     this.onFail = o.onFail;
@@ -89,9 +97,14 @@ export class Stage {
       e.preventDefault();
       this.fail('context lost');
     });
-    this.dprMax = o.dprMax;
-    this.dpr = Math.min(window.devicePixelRatio || 1, o.dprMax);
-    this.skyScale = this.dpr > 1.25 ? 0.4 : 0.5;
+    this.lite = Boolean(o.lite);
+    this.dprMax = this.lite ? Math.min(o.dprMax, LITE.dprMax) : o.dprMax;
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.dprMax);
+    this.skyScale = this.lite ? LITE.sky : this.dpr > 1.25 ? 0.4 : 0.5;
+    if (this.lite) {
+      this.sky.maxW = 640;
+      this.sky.setSteps(LITE.cloudSteps);
+    }
     o.host.appendChild(this.canvas);
 
     this.camera = new PerspectiveCamera(o.vfovDeg, 1, 0.05, 200);
@@ -207,6 +220,25 @@ export class Stage {
     const fwd = new Vector3(0, 0, -1).applyQuaternion(q);
     const tanY = Math.tan((this.camera.fov * Math.PI) / 360);
     this.sky.setBasis(right, up, fwd, tanY * this.camera.aspect, tanY);
+    this.basis = { right: right.toArray() as SkyBasis['right'], up: up.toArray() as SkyBasis['up'], fwd: fwd.toArray() as SkyBasis['fwd'], tanX: tanY * this.camera.aspect, tanY };
+  }
+
+  /** Высота над облаками (uAlt): и шейдеру неба, и расчёту тени. */
+  setAltitude(alt: number): void {
+    this.skyAlt = alt;
+    this.sky.setAltitude(alt);
+  }
+
+  /**
+   * R42: тень дрона на облаках по его экранному габариту (px). null или k = 0 — тени нет.
+   * Вызывать после updateSkyBasis в том же кадре.
+   */
+  setDroneShadow(rect: { left: number; top: number; right: number; bottom: number } | null, k: number): void {
+    const out = rect && k > 0.004 && this.basis
+      ? cloudShadow({ basis: this.basis, W: this.width, H: this.height, rect, slabTop: SKY_GEOMETRY.slabTop * Math.max(0.3, Math.min(1.5, this.skyAlt)), k })
+      : null;
+    if (out) this.sky.setShadow(out.x, out.z, out.r, out.rz, out.k);
+    else this.sky.setShadow(0, 0, 1, 1, 0);
   }
 
   render(): void {

@@ -19,7 +19,7 @@ import {
   type Handoff,
   labelProgress,
   pinWindow,
-  planResidency,
+  planCache,
   scrub,
   showcaseJoints,
   showcaseOwner,
@@ -49,6 +49,8 @@ export interface DirectorFrame {
   modelRects: Rect[];
   /** полоса сверху для дрона сопровождения, px от верха окна (модели ниже) */
   topReserve: number;
+  /** раунд 3 (R3-2): HUD-табы видимых моделей — дрон их тоже обходит */
+  tabRects: Rect[];
 }
 
 export interface DirectorDeps {
@@ -65,12 +67,23 @@ export interface DirectorDeps {
   status?: (slug: string, s: string) => void;
   /** чей кадр (N2): проект, модель которого сейчас владеет экраном → ctx.report.showcaseTurn */
   turn?: (slug: string, index: number) => void;
+  /** раунд 3 (R3-4): сколько разобранных моделей держать в памяти (по умолчанию 4; lite — 3) */
+  maxResident?: number;
 }
 
 const toPage = (s: ExhibitLoadState): ExhibitState | null =>
   s === 'loading' ? 'loading' : s === 'ready' ? 'ready' : s === 'missing' || s === 'failed' ? 'failed' : null;
 
-const EMPTY: DirectorFrame = { mood: 0, escort: 0, side: 1, transition: 0, haze: 0, focus: null, modelRects: [], topReserve: 0 };
+const EMPTY: DirectorFrame = { mood: 0, escort: 0, side: 1, transition: 0, haze: 0, focus: null, modelRects: [], topReserve: 0, tabRects: [] };
+
+/**
+ * Полоса сверху под дрон сопровождения (px от верха окна): модели витрины — ниже неё.
+ * Широко — 16 % высоты; узко/портрет (раунд 3, R40: телефон, планшет) — шапка + 9 % высоты (64…110 px),
+ * чтобы дрон не летел по модели и её HUD-табу.
+ */
+export function escortStrip(vw: number, vh: number): number {
+  return vw >= 900 && vw > vh ? Math.round(vh * 0.16) : Math.round(HEADER_PX + Math.min(110, Math.max(64, vh * 0.09)));
+}
 
 export class ShowcaseDirector {
   private readonly d: DirectorDeps;
@@ -85,6 +98,7 @@ export class ShowcaseDirector {
   private readonly act: number[];
   private readonly titles: string[];
   private readonly plates: Array<HTMLElement | null>;
+  private readonly lastUse: number[];
   readonly states: ShowcaseState[];
 
   constructor(d: DirectorDeps) {
@@ -94,6 +108,7 @@ export class ShowcaseDirector {
     this.act = d.items.map(() => 0);
     this.titles = d.items.map(() => '');
     this.plates = d.items.map((it) => plateOf(it));
+    this.lastUse = d.items.map(() => -Infinity);
     this.states = d.items.map(() => ({ ...HIDDEN }));
     this.gates = d.items.map(() => 1);
     this.turnAttr = d.items.map(() => '');
@@ -178,16 +193,17 @@ export class ShowcaseDirector {
   frame(scrollY: number, vw: number, vh: number, dt: number, time: number, paused: boolean): DirectorFrame {
     const { items, rig, labels, eases, hud } = this.d;
     rig.beginFrame();
-    if (!items.length || this.tracks.length !== items.length) return { ...EMPTY, modelRects: [] };
+    if (!items.length || this.tracks.length !== items.length) return { ...EMPTY, modelRects: [], tabRects: [] };
 
-    // загрузка/выгрузка
+    // загрузка и кэш (R3-4): не больше maxResident моделей в памяти, остальные — из ArrayBuffer при возврате
     const act = activeIndex(scrollY, vh, this.tracks);
-    const plan = planResidency(act, items.length);
-    for (const i of plan.load) rig.ensure(items[i]!.slug);
+    if (act >= 0) this.lastUse[act] = time;
+    const resident = items.map((it, i) => ({ i, s: rig.get(it.slug)?.state })).filter((x) => x.s === 'ready' || x.s === 'loading').map((x) => x.i);
+    const plan = planCache(act, items.length, resident, this.lastUse, this.d.maxResident ?? 4);
     for (const i of plan.unload) rig.unload(items[i]!.slug);
+    for (const i of plan.load) rig.ensure(items[i]!.slug);
 
-    const wide = vw >= 900;
-    const topReserve = wide ? Math.round(vh * 0.16) : 0;
+    const topReserve = escortStrip(vw, vh);
     const header: Rect = { left: 0, top: 0, right: vw, bottom: HEADER_PX };
     const tmp = this.d.temporaryText?.() ?? '';
 
@@ -205,6 +221,7 @@ export class ShowcaseDirector {
     let focus: DirectorFrame['focus'] = null;
     let focusW = 0;
     const modelRects: Rect[] = [];
+    const tabRects: Rect[] = [];
     items.forEach((it, i) => {
       const g = this.tracks[i]!;
       const target = (scrollY - (g.top - vh)) / (g.height + vh);
@@ -262,6 +279,8 @@ export class ShowcaseDirector {
           orbit: st.orbit > 0.003 ? rig.orbitPoints(ex, vw, vh) : null,
           orbitOpacity: st.orbit * st.opacity,
         }, dt);
+        const tab = hud.tabRect(it.slug);
+        if (tab && hudOp > 0.2) tabRects.push(tab);
       }
       if (labels && ex.anchors.length) {
         const n = ex.anchors.length;
@@ -287,6 +306,7 @@ export class ShowcaseDirector {
       focus,
       modelRects,
       topReserve,
+      tabRects,
     };
   }
 

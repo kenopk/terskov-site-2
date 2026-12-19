@@ -254,6 +254,32 @@ export function planResidency(active: number, n: number, keep = 2): { load: numb
 }
 
 /**
+ * Раунд 3 (R3-4): кэш моделей вместо «выгрузить всё дальше ±2». Загружаем активный проект и соседей; в памяти
+ * держим не больше maxResident разобранных моделей (геометрия, материалы), лишние — самые далёкие от активного
+ * (при равенстве — давно не показанные). Выгруженная модель при возврате разбирается заново из ArrayBuffer
+ * в памяти (webgl/load-model.ts) — без повторного запроса к сети.
+ * resident — индексы моделей в памяти (загружены или грузятся), lastUse — время последнего показа по индексам.
+ */
+export function planCache(active: number, n: number, resident: readonly number[], lastUse: readonly number[], maxResident = 4): { load: number[]; unload: number[] } {
+  if (active < 0) return { load: [], unload: [] };
+  const load = [active, active + 1, active - 1].filter((i) => i >= 0 && i < n);
+  const keep = new Set<number>([...resident, ...load]);
+  const unload: number[] = [];
+  const cap = Math.max(load.length, maxResident);
+  if (keep.size > cap) {
+    const victims = resident
+      .filter((i) => !load.includes(i))
+      .sort((a, b) => Math.abs(b - active) - Math.abs(a - active) || (lastUse[a] ?? -Infinity) - (lastUse[b] ?? -Infinity));
+    for (const v of victims) {
+      if (keep.size <= cap) break;
+      keep.delete(v);
+      unload.push(v);
+    }
+  }
+  return { load, unload };
+}
+
+/**
  * Вес «сопровождения» дрона 0…1: пока на экране витрина, дрон уходит маленьким в верхний угол
  * и смотрит камерой подвеса на модель. Подъём и спуск — на отрезке 0,9 высоты окна у входа в первый трек и у выхода из последнего.
  */

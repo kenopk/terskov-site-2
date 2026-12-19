@@ -158,7 +158,12 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     resolveHandover({ skipped });
     try { sessionStorage.setItem('preloader.seen', '1'); } catch { /* песочница */ }
     document.documentElement.classList.remove('is-loading');
-    const tl = gsap.timeline({ onComplete: () => { o.root.remove(); resolveGone(); } });
+    // С-ФС22: страховка — при редких кадрах (фон, iframe, слабый телефон) lagSmoothing растягивает таймлайн на секунды;
+    // через длительность сворачивания + 0,6 с прелоадер снимается в любом случае
+    let gone = false;
+    const finish = () => { if (gone) return; gone = true; tl.kill(); o.root.remove(); resolveGone(); };
+    const tl = gsap.timeline({ onComplete: finish });
+    window.setTimeout(finish, ((o.reduced ? M.micro : (skipped || o.repeat ? 0.5 : M.preloader.hold + 0.8)) + 0.6) * 1000);
     if (o.reduced) {
       tl.to(o.root, { opacity: 0, duration: M.micro, ease: 'enter' });
       return;

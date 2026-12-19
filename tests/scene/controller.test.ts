@@ -51,6 +51,10 @@ class FakeStage {
   setSky() {}
   precompile() {}
   updateSkyBasis() {}
+  shadows: Array<{ rect: { left: number; top: number; right: number; bottom: number } | null; k: number }> = [];
+  setDroneShadow(rect: { left: number; top: number; right: number; bottom: number } | null, k: number) {
+    this.shadows.push({ rect, k });
+  }
   render() {
     this.renders++;
   }
@@ -128,11 +132,11 @@ function makeCtx() {
     },
   };
   let time = 0;
-  const run = (secs: number, each?: (t: number) => void) => {
-    const n = Math.round(secs * 60);
+  const run = (secs: number, each?: (t: number) => void, dtMs = 1000 / 60) => {
+    const n = Math.round((secs * 1000) / dtMs);
     for (let i = 0; i < n; i++) {
-      time += 1 / 60;
-      ticks.forEach((fn) => fn(time, 1000 / 60, i));
+      time += dtMs / 1000;
+      [...ticks].forEach((fn) => fn(time, dtMs, i));
       each?.(time);
     }
   };
@@ -140,14 +144,15 @@ function makeCtx() {
   return { ctx, log, run, emit, items, setScroll: (y: number) => { scrollY = y; }, now: () => time };
 }
 
-async function boot() {
+async function boot(deps: { profile?: 'desktop' | 'lite' } = {}) {
   const env = makeCtx();
   const stage = new FakeStage();
-  const api = (await mountFull(env.ctx, { createStage: () => stage as unknown as Stage })) as SceneApi;
+  const opts: Array<{ lite?: boolean }> = [];
+  const api = (await mountFull(env.ctx, { createStage: (o) => (opts.push(o), stage as unknown as Stage), profile: deps.profile })) as SceneApi;
   for (let i = 0; i < 200 && !env.log.events.includes('model') && !env.log.events.includes('model_fail'); i++) {
     await new Promise((r) => setTimeout(r, 10));
   }
-  return { ...env, stage, api };
+  return { ...env, stage, api, opts };
 }
 
 beforeAll(() => {
@@ -315,5 +320,186 @@ describe('контроллер сцены (без WebGL)', () => {
     api.release();
     run(1.5);
     expect(log.states.at(-1)).toBe('rest');
+  });
+
+  // ---------------------------------------------------------------- раунд 3
+
+  it('R40: телефон 390×844 — полная сцена в профиле lite (без концевых следов), подлёт и покой работают', async () => {
+    setView(390, 844);
+    const { log, run, stage, opts } = await boot({ profile: 'lite' });
+    expect(opts[0]!.lite).toBe(true);
+    run(10);
+    setView(1440, 900);
+    expect(log.states).toContain('rest');
+    expect(stage.drone.trails.length).toBe(0);
+    expect(stage.renders).toBeGreaterThan(500);
+  });
+
+  it('R40: устойчиво низкий fps (15 кадров/с) — нижняя ступень, затем статичный режим с причиной low-fps', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { log, run } = await boot();
+    run(16, undefined, 66);
+    const s = (globalThis as unknown as { __scene: { status: string; reason: string } }).__scene;
+    expect(s.reason).toBe('low-fps');
+    expect(s.status).toBe('static');
+    expect(log.events).toContain('webgl_fail');
+    expect(log.states.at(-1)).toBe('failed');
+    focus.mockRestore();
+  });
+
+  it('R40: окно не в фокусе (фоновое) — низкий fps статичный режим не включает', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const { log, run } = await boot();
+    run(16, undefined, 66);
+    expect(log.events).not.toContain('webgl_fail');
+    focus.mockRestore();
+  });
+
+  it('R3-2: скачок прокрутки (меню) — дрон гаснет, не пролетает через экран, и проявляется на станции', async () => {
+    setView(1440, 900);
+    const { log, run, emit, stage, setScroll } = await boot();
+    run(16);
+    expect(log.states.at(-1)).toBe('rest');
+    expect(stage.drone.root.visible).toBe(true);
+    setScroll(4 * H);
+    emit('abort', { reason: 'anchor' });
+    run(1 / 60);
+    expect(stage.drone.root.visible).toBe(false);
+    run(0.15);
+    expect(stage.drone.root.visible).toBe(false);
+    run(1);
+    expect(stage.drone.root.visible).toBe(true);
+    expect(stage.drone.root.scale.x).toBeCloseTo(1, 3);
+    // на станции experience (справа), без следа через весь экран
+    const sp = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    expect(sp.x).toBeGreaterThan(W * 0.55);
+  });
+
+  it('R42: тень дрона на облаках — передаётся сцене габарит дрона и сила; во время телепорта — нет', async () => {
+    const { run, stage, setScroll } = await boot();
+    run(16);
+    const last = stage.shadows.at(-1)!;
+    expect(last.rect).not.toBeNull();
+    expect(last.k).toBeGreaterThan(0.5);
+    setScroll(4 * H);
+    run(3 / 60);
+    expect(stage.shadows.at(-1)!.rect).toBeNull();
+  });
+
+  it('R3-9: большая плашка по центру (контакты) — дрон уходит из-под неё, даже если рядом места нет', async () => {
+    setView(1440, 900);
+    const env = await boot();
+    const { run, emit, stage, setScroll } = env;
+    run(9);
+    setScroll(H);
+    emit('abort', { reason: 'wheel' });
+    run(2);
+    const sp0 = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    const plate = document.createElement('div');
+    const pr = { left: Math.max(0, sp0.x - 560), top: Math.max(80, sp0.y - 330), right: Math.min(W, sp0.x + 520), bottom: Math.min(H, sp0.y + 300) };
+    plate.getBoundingClientRect = () => rect(pr.left, pr.top, pr.right - pr.left, pr.bottom - pr.top);
+    env.ctx.layout.plates = [plate];
+    emit('resize', { width: W, height: H });
+    run(3);
+    const c = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    const inside = c.x > pr.left && c.x < pr.right && c.y > pr.top && c.y < pr.bottom;
+    expect(inside).toBe(false);
+  });
+
+  // ---- R45: навыки — дрон в центре орбит (слот страницы), взгляд на узел
+  /** слот станции навыков: центр орбит 50 % / 57,8 % кадра, размах 470 px (масштаб 1,3) — «липкий» кадр */
+  const skillsSlot = (shown = { v: true }) => {
+    const el = document.createElement('i');
+    el.getBoundingClientRect = () => (shown.v ? rect(W / 2 - 235, 0.578 * H - 40, 470, 80) : rect(0, 0, 0, 0));
+    return el;
+  };
+  async function atSkills(slot: HTMLElement, viaAttr = false) {
+    setView(1440, 900);
+    const env = await boot();
+    if (viaAttr) {
+      slot.dataset.droneStation = 'skills';
+      document.body.appendChild(slot);
+    } else env.ctx.layout.droneStations = { skills: slot };
+    env.run(9);
+    env.emit('resize', { width: W, height: H });
+    env.setScroll(3 * H);
+    env.emit('abort', { reason: 'anchor' });
+    env.run(4);
+    return env;
+  }
+
+  it('R45: навыки — дрон стоит в центре орбит по слоту страницы (центр и размах), обход плашек выключен', async () => {
+    const env = await atSkills(skillsSlot());
+    const { stage, run, emit, api } = env;
+    expect(env.log.states.at(-1)).toBe('rest');
+    const c = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    expect(Math.abs(c.x - W / 2)).toBeLessThan(14);
+    expect(Math.abs(c.y - 0.578 * H)).toBeLessThan(14);
+    const depth = 5 - stage.drone.root.position.z;
+    const ppu = H / (2 * Math.tan((35 * Math.PI) / 360) * depth);
+    expect(ppu).toBeGreaterThan(470 * 0.95);
+    expect(ppu).toBeLessThan(470 * 1.05);
+    // droneScreen отдаёт ту же точку (для подстройки центра орбит)
+    const ds = api.droneScreen!()!;
+    expect(Math.abs(ds.x - c.x)).toBeLessThan(2);
+    expect(Math.abs(ds.y - c.y)).toBeLessThan(2);
+    expect(ds.span).toBeGreaterThan(100);
+    // бирка-плашка поверх центра не сдвигает дрон со станции
+    const plate = document.createElement('div');
+    plate.getBoundingClientRect = () => rect(c.x - 200, c.y - 120, 400, 240);
+    env.ctx.layout.plates = [plate];
+    emit('resize', { width: W, height: H });
+    run(3);
+    const c2 = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    // (покачивание висения ≈ ±10 px; обход сдвинул бы на ≥ 200 px — полширины плашки)
+    expect(Math.hypot(c2.x - W / 2, c2.y - 0.578 * H)).toBeLessThan(24);
+  });
+
+  it('R45: слот через разметку [data-drone-station="skills"] тоже работает', async () => {
+    const { stage } = await atSkills(skillsSlot(), true);
+    const c = stage.project(stage.drone.root.position, { x: 0, y: 0 });
+    expect(Math.abs(c.x - W / 2)).toBeLessThan(14);
+  });
+
+  it('R45: слот спрятан (режим «список») — станция из drone.config со стороной layout.droneX (слева)', async () => {
+    const shown = { v: true };
+    const env = await atSkills(skillsSlot(shown));
+    shown.v = false;
+    env.run(3);
+    const c = env.stage.project(env.stage.drone.root.position, { x: 0, y: 0 });
+    expect(c.x).toBeLessThan(W * 0.45);
+  });
+
+  it('R45: lookAt — дрон доворачивает нос к узлу (≤ 8°) и плавно возвращается по lookAway; событие dronelook — то же', async () => {
+    const env = await atSkills(skillsSlot());
+    const { stage, run, api, emit } = env;
+    run(1);
+    const yaw0 = stage.drone.root.rotation.y / (Math.PI / 180);
+    api.lookAt!(W * 0.92, 0.578 * H);
+    run(3);
+    const yawR = stage.drone.root.rotation.y / (Math.PI / 180);
+    expect(yawR - yaw0).toBeGreaterThan(4);
+    expect(yawR - yaw0).toBeLessThan(10.5);
+    api.lookAway!();
+    run(4);
+    expect(Math.abs(stage.drone.root.rotation.y / (Math.PI / 180) - yaw0)).toBeLessThan(1.5);
+    emit('dronelook', { x: W * 0.05, y: 0.578 * H });
+    run(3);
+    expect(stage.drone.root.rotation.y / (Math.PI / 180) - yaw0).toBeLessThan(-4);
+    emit('dronelook', null);
+    run(4);
+    expect(Math.abs(stage.drone.root.rotation.y / (Math.PI / 180) - yaw0)).toBeLessThan(1.5);
+  });
+
+  it('R45: на «Паузе анимации» lookAt не действует', async () => {
+    const env = await atSkills(skillsSlot());
+    const { stage, run, api, emit } = env;
+    emit('motionpause', { paused: true });
+    run(1);
+    const yaw0 = stage.drone.root.rotation.y / (Math.PI / 180);
+    api.lookAt!(W * 0.92, 0.578 * H);
+    run(3);
+    expect(Math.abs(stage.drone.root.rotation.y / (Math.PI / 180) - yaw0)).toBeLessThan(1);
   });
 });

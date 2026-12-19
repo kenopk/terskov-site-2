@@ -143,3 +143,11 @@ export function loadProjects(entries: readonly ProjectEntry[]): Project[] {
   if (errors.length) throw new ContentError(errors);
   return projects.sort((a, b) => a.order - b.order || a.slug.localeCompare(b.slug));
 }
+
+/**
+ * Порядок ленты «Все проекты» (R41): сначала главные (как в витрине), затем остальные; внутри — по order
+ * (список уже отсортирован loadProjects, сортировка устойчивая).
+ */
+export function ribbonOrder<T extends Pick<ProjectData, 'featured'>>(list: readonly T[]): T[] {
+  return [...list].sort((a, b) => Number(b.featured) - Number(a.featured));
+}

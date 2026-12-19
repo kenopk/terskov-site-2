@@ -13,9 +13,10 @@ import sharp from 'sharp';
 import { build as viteBuild } from 'vite';
 import type { Content } from '../../src/content/content.ts';
 import { LANGS } from '../../src/content/schema.ts';
-import { type ImageRef, type RenderContext, render404, renderPage, renderRobots, renderRootIndex, renderSitemap } from '../../src/render/pages.ts';
+import { type ImageRef, LICENSE_FILES, type RenderContext, render404, renderPage, renderRobots, renderRootIndex, renderSitemap } from '../../src/render/pages.ts';
 import { ROUTES, routePath } from '../../src/shared/routes.ts';
 import { renderStyledResume } from '../resume/resume.ts';
+import { MESHOPT_LICENSE } from './license-banner.ts';
 import { type BuildConfig, resolveConfig } from './config.ts';
 import { readContent } from './content-fs.ts';
 import { generateImages, srcset } from './images.ts';
@@ -51,6 +52,23 @@ export function dirSize(dir: string): { bytes: number; files: number } {
     }
   }
   return { bytes, files };
+}
+
+/**
+ * Тексты лицензий в dist/licenses/ (заявки исследователя Л1, Л2): OFL шрифтов (каждая копия шрифта — с текстом
+ * лицензии) и сводка сторонних пакетов, которую пишет Vite (build.license). Нет сводки — ошибка сборки.
+ */
+export function copyLicenses(root: string, outDir: string) {
+  const dir = join(outDir, 'licenses');
+  mkdirSync(dir, { recursive: true });
+  for (const f of LICENSE_FILES) {
+    if (f === 'third-party.md') continue;
+    cpSync(join(root, 'assets/fonts', f), join(dir, f));
+  }
+  const tp = join(dir, 'third-party.md');
+  if (!existsSync(tp)) throw new Error('vite: нет licenses/third-party.md (build.license в vite.config.ts)');
+  const text = readFileSync(tp, 'utf8');
+  if (!text.includes('meshoptimizer')) writeFileSync(tp, `${text.trimEnd()}\n${MESHOPT_LICENSE}`);
 }
 
 /** Шаг сборки сцены (зона сцены): scripts/scene/build.ts → export default (root) => Promise<void>. */
@@ -190,6 +208,8 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
   const entry = manifest['src/main.ts'];
   if (!entry) throw new Error('vite: в манифесте нет src/main.ts');
   rmSync(join(outDir, '.vite'), { recursive: true, force: true });
+  copyLicenses(root, outDir);
+  log(`✔ лицензии: ${LICENSE_FILES.map((f) => `licenses/${f}`).join(', ')}`);
 
   // Превью: модель дрона — встроенный glTF JSON (артефакт claude.ai не отдаёт .glb)
   const content: Content = preview

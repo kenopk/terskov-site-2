@@ -21,11 +21,13 @@ import {
   UnsignedByteType,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
   type WebGLRenderer,
   type IUniform,
 } from 'three';
 import { makeNoise, NOISE_SIZE } from '../sky/noise.ts';
+import { SKY_GEOMETRY } from '../sky/presets.ts';
 import { BLIT_FRAG, ENV_FRAG, ENV_VERT, HAZE_FRAG, SKY_FRAG, SKY_VERT, skyDefines } from '../sky/sky-shader.ts';
 import type { SkyUniforms } from '../sky/sky-model.ts';
 
@@ -65,6 +67,8 @@ export class SkyPass {
   readonly flow = new Vector2();
   /** доля разрешения холста для неба */
   scale = 0.5;
+  /** наибольшая ширина цели неба, px (профиль lite — меньше) */
+  maxW = 960;
 
   constructor() {
     this.noise = new DataTexture(makeNoise(), NOISE_SIZE, NOISE_SIZE, RedFormat, UnsignedByteType);
@@ -90,6 +94,9 @@ export class SkyPass {
         uTan: { value: new Vector2(0.5, 0.31) },
         uFlow: { value: this.flow },
         uAlt: { value: 1 },
+        uSteps: { value: SKY_GEOMETRY.steps },
+        uShadow: { value: new Vector4(0, 0, 1, 1) },
+        uShadowK: { value: 0 },
       },
       depthTest: false,
       depthWrite: false,
@@ -147,6 +154,21 @@ export class SkyPass {
     this.skyMat.uniforms.uAlt!.value = Math.max(0.3, Math.min(1.5, alt));
   }
 
+  /** R40: шагов марша облаков (профиль lite — меньше; униформа — без перекомпиляции). */
+  setSteps(n: number): void {
+    this.skyMat.uniforms.uSteps!.value = Math.max(6, Math.min(48, Math.round(n)));
+  }
+
+  get steps(): number {
+    return this.skyMat.uniforms.uSteps!.value as number;
+  }
+
+  /** R42: тень дрона на облаках — центр (x, z) на плоскости верха облаков, радиусы по x и z, сила 0…1 (0 — выкл.). */
+  setShadow(x: number, z: number, rx: number, rz: number, k: number): void {
+    (this.skyMat.uniforms.uShadow!.value as Vector4).set(x, z, Math.max(1e-3, rx), Math.max(1e-3, rz));
+    this.skyMat.uniforms.uShadowK!.value = Math.max(0, k);
+  }
+
   /** Дымка: сила 0…1, время (клочья бегут), цвета sRGB 0…1. */
   setHaze(h: number, t: number, color: [number, number, number], shade: [number, number, number]): void {
     this.haze = h;
@@ -170,7 +192,7 @@ export class SkyPass {
   }
 
   setSize(canvasW: number, canvasH: number): void {
-    const maxW = 960;
+    const maxW = this.maxW;
     let w = Math.max(2, Math.round(canvasW * this.scale));
     let h = Math.max(2, Math.round(canvasH * this.scale));
     if (w > maxW) {

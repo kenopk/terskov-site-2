@@ -51,9 +51,27 @@ async function readWithProgress(res: Response, onProgress?: (f: number, kb: numb
   return out.buffer;
 }
 
+/**
+ * Раунд 3 (R3-4): байты уже загруженных моделей — в памяти (все модели сайта вместе ≈ 2 МБ). Выгруженная
+ * из сцены модель при возврате к проекту разбирается заново из этого буфера — без повторного запроса к сети.
+ */
+const bytesCache = new Map<string, ArrayBuffer>();
+
+/** Сколько моделей и байт в кэше (для отладки и тестов). */
+export function modelBytesCache(): { count: number; bytes: number; has(url: string): boolean; clear(): void } {
+  let bytes = 0;
+  for (const b of bytesCache.values()) bytes += b.byteLength;
+  return { count: bytesCache.size, bytes, has: (u) => bytesCache.has(u), clear: () => bytesCache.clear() };
+}
+
 export async function loadModel(src: string, onProgress?: (f: number, kb: number) => void): Promise<LoadedModel> {
   const base = typeof document !== 'undefined' ? document.baseURI : undefined;
   const url = resolveAssetUrl(src, base);
+  const cached = bytesCache.get(url);
+  if (cached) {
+    onProgress?.(1, Math.round(cached.byteLength / 1024));
+    return parseModel(cached, url);
+  }
   let res: Response;
   try {
     res = await fetch(url);
@@ -71,7 +89,13 @@ export async function loadModel(src: string, onProgress?: (f: number, kb: number
   // сервер без файла иногда отдаёт index.html с кодом 200 — это «нет модели», а не «сломана»
   const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(64, buf.byteLength))).trimStart().toLowerCase();
   if (head.startsWith('<!doctype') || head.startsWith('<html')) throw new ModelLoadError('missing', url, 'вместо модели пришёл HTML');
+  const out = await parseModel(buf, url);
+  // в кэш — только то, что разобралось
+  bytesCache.set(url, buf);
+  return out;
+}
 
+async function parseModel(buf: ArrayBuffer, url: string): Promise<LoadedModel> {
   let data: ArrayBuffer | string = buf;
   if (!isGlb(buf)) {
     let json: GltfJson;
