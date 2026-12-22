@@ -117,6 +117,12 @@ const BOOT_SCRIPT = `(function(d){d.classList.add('js');try{if(sessionStorage.ge
 
 // ---------- общие части ----------
 
+/**
+ * v3.2: главная открывается у спавна (внизу) — до первой отрисовки, без видимого прыжка.
+ * Якорь в адресе уважаем. Дальше страницу у дна держит клиент (src/client/climb.ts → pinToBottom).
+ */
+const CLIMB_START = `<script>(function(){try{history.scrollRestoration='manual'}catch(e){}if(!location.hash)window.scrollTo(0,document.documentElement.scrollHeight)})()</script>`;
+
 function head(c: RenderContext, t: T): string {
   const { config, lang, route, assets, content, preview } = c;
   const abs = (l: Lang) => absUrl(config.siteUrl, config.base, routePath(l, route, config.base));
@@ -339,6 +345,7 @@ ${motionControls(c, t)}
 ${main}
 </main>
 ${footer(c, t)}
+${c.route === 'home' ? CLIMB_START : ''}
 ${siteData(c, dict)}
 </body>
 </html>

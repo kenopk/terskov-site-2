@@ -510,7 +510,9 @@ class Controller {
     const startAt = Math.max(this.handoverAt + 0.6, this.modelAt);
     this.startAt = startAt;
     this.scrollAtStart = this.ctx.getScroll().y;
-    const kind = eligible && !late && window.scrollY < 0.25 * innerHeight ? 'full' : 'short';
+    // v3.2: полный подлёт — только если стоим у спавна (страница собрана снизу вверх, спавн внизу)
+    const fromBottom = Math.max(0, document.documentElement.scrollHeight - innerHeight) - window.scrollY;
+    const kind = eligible && !late && fromBottom < 0.25 * innerHeight ? 'full' : 'short';
     this.choreo.start(kind, startAt, this.currentTarget().position);
   }
 

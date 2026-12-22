@@ -17,17 +17,21 @@ export interface WorldKey {
   pitchDeg: number;
 }
 
-/** День лётных испытаний: рассвет высоко → разворот к солнцу → кромка облаков в витрине → набор → закат и снижение. */
+/**
+ * v3.2 «взлёт снизу вверх»: страница читается снизу вверх, и мир тоже — спавн (hero) у самой кромки облаков,
+ * дальше образование → работа → проекты → контакты, каждая ступень выше предыдущей (шейдер держит 0,3…1,5).
+ * Сцена идёт по станциям в порядке DOM (сверху вниз), высота при этом растёт к верху страницы.
+ */
 export const WORLD: Record<string, WorldKey> = {
-  hero: { alt: 1, yawDeg: 0, pitchDeg: 0 },
-  // «70 %»: разворот — солнце уходит ближе к центру кадра
-  fact70: { alt: 0.9, yawDeg: -13, pitchDeg: 0.5 },
-  projects: { alt: 0.46, yawDeg: 4, pitchDeg: -2.5 },
-  skills: { alt: 0.72, yawDeg: 12, pitchDeg: -1 },
-  experience: { alt: 0.82, yawDeg: 20, pitchDeg: 0 },
-  education: { alt: 0.74, yawDeg: 8, pitchDeg: 0 },
-  // закат: разворот к солнцу и снижение — посадка/зависание у контактов
-  contacts: { alt: 0.5, yawDeg: -16, pitchDeg: -1.5 },
+  // спавн: площадка на вершине у кромки облаков, взгляд чуть вниз — к облакам под ногами
+  hero: { alt: 0.42, yawDeg: 0, pitchDeg: -2.5 },
+  education: { alt: 0.6, yawDeg: 8, pitchDeg: -1.5 },
+  skills: { alt: 0.78, yawDeg: 14, pitchDeg: -0.5 },
+  experience: { alt: 0.8, yawDeg: 16, pitchDeg: -0.5 },
+  fact70: { alt: 1.0, yawDeg: -6, pitchDeg: 0 },
+  projects: { alt: 1.05, yawDeg: 4, pitchDeg: -1 },
+  // самый верх: высоко над облаками, взгляд чуть вверх — больше тёмного неба и звёзд
+  contacts: { alt: 1.42, yawDeg: -12, pitchDeg: 1.5 },
 };
 
 /** Высота у кромки облаков в витрине. Ниже 0,36 шейдер облаков начинает «прорезать» камеру — не опускать. */
@@ -42,7 +46,8 @@ export function worldPose(aId: string, bId: string, t: number, showcaseW = 0): W
   const b = keyOf(bId);
   const k = clamp(t, 0, 1);
   const w = clamp(showcaseW, 0, 1);
-  const alt = lerp(lerp(a.alt, b.alt, k), SHOWCASE_ALT, w);
+  // v3.2: витрина больше не опускает камеру к кромке облаков — высота только растёт к верху страницы
+  const alt = lerp(a.alt, b.alt, k);
   return {
     alt: Math.max(MIN_ALT, alt),
     yawDeg: lerp(a.yawDeg, b.yawDeg, k),

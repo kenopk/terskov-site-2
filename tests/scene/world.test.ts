@@ -18,12 +18,14 @@ describe('мир по секциям', () => {
   it('ключ мира есть у каждой секции неба', () => {
     for (const id of Object.keys(SKY_PRESETS)) expect(WORLD[id], id).toBeDefined();
   });
-  it('hero высоко, витрина у кромки облаков, контакты — снижение', () => {
-    expect(worldPose('hero', 'fact70', 0).alt).toBe(1);
-    expect(worldPose('fact70', 'projects', 0.5, 1).alt).toBeCloseTo(SHOWCASE_ALT, 6);
-    expect(worldPose('education', 'contacts', 1).alt).toBeLessThan(0.6);
-    // к «70 %» — разворот к солнцу (оно слева)
-    expect(worldPose('hero', 'fact70', 1).yawDeg).toBeLessThan(-8);
+  it('взлёт: спавн у кромки облаков, выше и выше к контактам', () => {
+    // v3.2: снизу вверх — спавн ниже всех, контакты выше всех, по пути высота только растёт
+    const climb = ['hero', 'education', 'experience', 'projects', 'contacts'].map((id) => worldPose(id, id, 0).alt);
+    for (let i = 1; i < climb.length; i++) expect(climb[i]!).toBeGreaterThan(climb[i - 1]!);
+    expect(worldPose('projects', 'experience', 0.5, 1).alt).toBeGreaterThan(SHOWCASE_ALT);
+    expect(worldPose('contacts', 'contacts', 0).alt).toBeLessThanOrEqual(1.5);
+    // у контактов — разворот к солнцу (оно слева)
+    expect(worldPose('projects', 'contacts', 1).yawDeg).toBeLessThan(-8);
     for (const a of Object.keys(WORLD)) for (const b of Object.keys(WORLD)) for (const t of [0, 0.5, 1]) expect(worldPose(a, b, t, 1).alt).toBeGreaterThanOrEqual(MIN_ALT);
   });
   it('колокол перехода между станциями: 0 на стоянках, пик в середине', () => {

@@ -174,7 +174,7 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     // мир под прелоадером уже виден (раунд 2): гаснут строки, HUD-панель уезжает за левый край — только transform
     // (opacity предка убрала бы размытие панели, README «backdrop root»); дрон в это время уже влетает
     tl.to(lines.slice(-7), { y: '-0.6em', opacity: 0, duration: M.short, ease: 'exit', stagger: each }, short ? 0 : M.preloader.hold)
-      .to(o.root.querySelector('.preloader__plate'), { xPercent: -135, duration: short ? 0.4 : 0.6, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2);
+      .to(o.root.querySelector('.preloader__plate'), { xPercent: matchMedia('(min-width: 768px)').matches ? 135 : -135, duration: short ? 0.4 : 0.6, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2);
   };
 
   // ---- пропуск ----

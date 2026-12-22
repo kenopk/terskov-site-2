@@ -274,8 +274,8 @@ describe('витрина в контроллере', () => {
     expect(hud).toBeTruthy();
     expect(Number(hud.getAttribute('opacity'))).toBeGreaterThan(0.5);
     expect(hud.textContent).toContain('ui.droneTemporary');
-    // небо у кромки облаков
-    expect(stage.alts.at(-1)!).toBeLessThan(0.6);
+    // v3.2: витрина не опускает камеру к кромке облаков — высота по маршруту взлёта (не ниже спавна)
+    expect(stage.alts.at(-1)!).toBeGreaterThan(0.42);
 
     // «действие» к концу пина — подписей по-прежнему нет
     setScroll(pinY(0, 0.97));

@@ -20,7 +20,8 @@ export interface ScrollApi {
 
 const SCROLL_KEYS = new Set(['PageDown', 'PageUp', ' ', 'Spacebar', 'ArrowDown', 'ArrowUp', 'End', 'Home']);
 
-export function initScroll(reduced: boolean): ScrollApi {
+/** invert — v3.2 «взлёт»: колесо «вниз» поднимает по странице (главная собрана снизу вверх, src/client/climb.ts). */
+export function initScroll(reduced: boolean, invert = false): ScrollApi {
   gsap.registerPlugin(ScrollTrigger);
   gsap.ticker.lagSmoothing(500, 33);
   let direction: 1 | -1 | 0 = 0;
@@ -34,7 +35,7 @@ export function initScroll(reduced: boolean): ScrollApi {
       lerp: M.lenis.lerp,
       smoothWheel: true,
       syncTouch: false,
-      wheelMultiplier: 1,
+      wheelMultiplier: invert ? -1 : 1,
       touchMultiplier: 1,
       autoRaf: false,
       anchors: false,

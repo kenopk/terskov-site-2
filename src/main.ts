@@ -25,6 +25,7 @@ import type { SceneApi, SceneContext, SceneEvents, SceneModule } from './client/
 import { SKILLS_ORBIT_QUERY, initLower } from './client/lower.ts';
 import { initShowcase } from './client/showcase.ts';
 import { initScroll } from './client/scroll.ts';
+import { type ClimbScroller, initClimb, pinToBottom } from './client/climb.ts';
 import { readSiteData } from './client/site-data.ts';
 import { SECTION_LAYOUT } from './shared/layout.ts';
 
@@ -51,7 +52,25 @@ if (data) boot();
 
 function boot() {
   const d = data!;
-  const scroll = initScroll(reduced);
+  const home = d.route === 'home';
+  const scroll = initScroll(reduced, home);
+  // v3.2: главная — снизу вверх; старт у спавна, «вниз» поднимает
+  let unpin = () => {};
+  if (home) {
+    const docLimit = () => Math.max(0, document.documentElement.scrollHeight - innerHeight);
+    const scroller: ClimbScroller = {
+      y: () => (scroll.lenis ? scroll.lenis.targetScroll : window.scrollY),
+      limit: () => (scroll.lenis ? Math.max(scroll.lenis.limit, 0) : docLimit()),
+      to: (y, immediate = false) => {
+        if (scroll.lenis) {
+          if (immediate) { scroll.lenis.resize(); window.scrollTo(0, Math.min(y, docLimit())); }
+          scroll.lenis.scrollTo(Math.min(y, docLimit()), { immediate, force: true, lerp: immediate ? undefined : 0.12 });
+        } else window.scrollTo({ top: y, behavior: 'auto' });
+      },
+    };
+    initClimb({ scroller, invertWheel: !scroll.lenis });
+    unpin = pinToBottom(scroller);
+  }
   const i18n = initI18n(document, {
     transition: (swap) => langTransition(swap),
   });
@@ -172,6 +191,7 @@ function boot() {
     root.classList.add('is-ready');
     drone?.handover();
     scroll.start();
+    window.setTimeout(unpin, 1500); // раскладка устоялась — дальше прокруткой управляет пользователь
     heroEntrance(reduced);
     // нижние секции (R41): до initReveals — орбиты и маршрут сами ведут свои бирки и карточки
     initLower({ reduced, fine, look: droneLook });
@@ -245,7 +265,8 @@ function boot() {
       paused,
       finePointer: fine,
       firstVisit,
-      openedAtTop: !location.hash && window.scrollY < 0.25 * window.innerHeight,
+      // v3.2: «открыли у начала пути» — у спавна, внизу страницы (имя поля — из контракта v3)
+      openedAtTop: !location.hash && Math.max(0, document.documentElement.scrollHeight - innerHeight) - window.scrollY < 0.25 * window.innerHeight,
     },
     ticker: {
       add: (fn) => {

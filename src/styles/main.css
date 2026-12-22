@@ -605,7 +605,8 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
 .preloader__log {
   position: relative; display: block; height: calc(7 * 1.5em); margin: 0; overflow: hidden;
   font: 400 calc(var(--fs-mono) * 0.86) / 1.5 var(--mono); color: var(--ink);
-  white-space: pre-wrap; overflow-wrap: anywhere;
+  /* v3.2 (CLS): строки не переносятся — высота строки и лога не зависит от того, какой моноширинный шрифт уже загружен */
+  white-space: pre; overflow-wrap: normal; contain: strict; width: 100%;
   -webkit-mask-image: linear-gradient(transparent 0, #000 2.2em); mask-image: linear-gradient(transparent 0, #000 2.2em);
 }
 .preloader__line { display: block; }
@@ -634,6 +635,12 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
 .is-loading .site-header__bg { transform: translateX(101%); }
 .is-loading :is(.site-nav__list > li, .lang-switch, .site-header__pdf, .site-header__menu) { opacity: 0; }
 .is-loading .motion-ctl, .is-loading [data-closeup] { visibility: hidden; }
+/* v3.2: пока панель прелоадера на экране (в т. ч. пока сворачивается), кнопка паузы её не перекрывает и не перекрыта ею */
+html:has(.preloader) .motion-ctl { visibility: hidden; }
+@media (min-width: 768px) {
+  /* панель — справа внизу: слева внизу живёт кнопка «Пауза анимации» */
+  .preloader__plate { left: auto; right: var(--margin); }
+}
 
 /* ---------- короткие списки: теги навыков, строки обязанностей (текста минимум) ---------- */
 .chips { display: flex; flex-wrap: wrap; gap: 6px 8px; }
@@ -680,7 +687,10 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
 /* секции наезжают друг на друга (overlap): пустые части секций и кадров не ловят клики — только плашка */
 .exhibit { position: relative; height: calc(var(--exhibit-h) * 1svh); pointer-events: none; }
 .exhibit + .exhibit { margin-top: calc(var(--exhibit-overlap) * -1svh); }
-.showcase__list > .exhibit:first-child { margin-top: calc(var(--exhibit-overlap) * -0.5svh); }
+/* v3.2 (баг 4б): первая витрина не наезжает на плашку заголовка — модель никогда не оказывается под её размытием,
+   а заголовок «Проекты» и вводная «70 %» — одна плашка (стыка двух размытых панелей нет) */
+.showcase__list > .exhibit:first-child { margin-top: 0; }
+.showcase__head { position: relative; z-index: var(--z-content); padding-bottom: clamp(24px, 6svh, 72px); }
 .exhibit__frame { position: sticky; top: 0; height: 100svh; overflow: clip; display: flex; flex-direction: column; justify-content: flex-end; }
 .exhibit__stage { position: absolute; left: 0; right: 0; top: calc(var(--header-h) + 8px); height: 50svh; pointer-events: none; }
 .exhibit__copy { position: relative; z-index: var(--z-content); padding-bottom: clamp(20px, 5svh, 56px); pointer-events: auto; }
@@ -1004,23 +1014,78 @@ html:not(.js) .skills-orbit__still, .no-scene .skills-orbit__still { display: bl
 .js .waypoint__drawer.is-open { grid-template-rows: 1fr; transition: grid-template-rows 0.6s var(--e-enter); }
 .waypoint__drawer > .lines { overflow: hidden; min-height: 0; margin-top: 0; }
 .js .waypoint__drawer.is-open .lines__item { animation: drawer-in 0.36s var(--e-snap) both 0.12s; }
-/* без JS — вертикальная линия маршрута по вехам (CSS) */
-html:not(.js) .route__list::before { content: ''; position: absolute; left: 29px; top: 0; bottom: 0; border-left: 2.5px solid var(--ink); }
-
-@media (min-width: 1024px) {
-  .route__list { gap: clamp(48px, 9vh, 110px); margin-top: clamp(40px, 8vh, 96px); padding: 0 var(--margin); }
-  .waypoint { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); padding-top: 0; }
-  .waypoint__card { grid-column: var(--c0) / var(--c1); grid-row: 1; padding: 26px 30px 28px 34px; }
-  .waypoint__pin { position: relative; left: auto; top: auto; grid-column: var(--c0); grid-row: 1; align-self: center; justify-self: start; translate: -70px 0; }
-  .waypoint__mark { left: -11px; top: -11px; width: 22px; height: 22px; }
-  [data-now] .waypoint__mark { left: -13px; top: -13px; width: 26px; height: 26px; }
-  .waypoint__tick { display: block; position: absolute; left: 11px; top: -0.6px; width: 59px; height: 1.25px; background: var(--ink); }
-  .waypoint__date { left: auto; right: 30px; top: 18px; translate: none; font-size: clamp(1.75rem, 1.06rem + 2.86vw, 4rem); }
-  .waypoint__bg::before { transform: skewX(calc(-1 * var(--slant))); border-left: 3px solid var(--signal); }
-  .waypoint__bg::after { content: none; }
-  .waypoint__card .waypoint__title, .waypoint__card .waypoint__period { max-width: 30em; }
-  html:not(.js) .route__list::before { content: none; }
+/* ---------- v3.2: ступени «Работа» / «Образование» — одна сплошная линия, путь снизу вверх ---------- */
+.step { padding-block: clamp(40px, 8vh, 104px) clamp(24px, 5vh, 56px); }
+.step__plate .h2 { margin-bottom: 0.1em; }
+.step__plate .subhead { margin-top: 0.5em; }
+.ladder { position: relative; z-index: 2; display: grid; gap: 28px; margin-top: 32px; padding: 34px 12px 8px 52px; list-style: none; }
+/* линия: от нижней вехи (начало пути) вверх, к следующей ступени; стрелка — наверху */
+.ladder::before { content: ''; position: absolute; left: 29px; top: 10px; bottom: 30px; border-left: 2.5px solid var(--ink); }
+.ladder::after {
+  content: ''; position: absolute; left: 29px; top: 0; width: 14px; height: 14px; translate: -50% 0;
+  background: var(--signal); clip-path: polygon(50% 0, 100% 100%, 50% 72%, 0 100%);
 }
+.ladder .waypoint { padding-top: 0; }
+.ladder .waypoint__pin { left: -23px; top: 30px; }
+.ladder .waypoint__date { left: 20px; top: -20px; translate: none; font-size: 22px; }
+.step--experience .ladder .waypoint__date { display: none; }
+@media (min-width: 1024px) {
+  .ladder { gap: clamp(36px, 6vh, 72px); margin-top: clamp(32px, 6vh, 72px); padding: 44px var(--margin) 8px calc(var(--margin) + 72px); }
+  .ladder::before, .ladder::after { left: calc(var(--margin) + 30px); }
+  .step--education .ladder { padding-left: calc(var(--margin) + 72px); margin-left: auto; width: min(62vw, 900px); padding-right: var(--margin); }
+  .step--education .ladder::before, .step--education .ladder::after { left: 30px; }
+  .step--education .ladder { padding-left: 102px; }
+  .ladder .waypoint { max-width: 640px; }
+  .ladder .waypoint__pin { left: -42px; top: 34px; }
+  .ladder .waypoint__mark { left: -11px; top: -11px; width: 22px; height: 22px; }
+  .ladder [data-now] .waypoint__mark { left: -13px; top: -13px; width: 26px; height: 26px; }
+  .ladder .waypoint__card { padding: 24px 30px 26px 34px; }
+  .ladder .waypoint__bg::before { transform: skewX(calc(-1 * var(--slant))); border-left: 3px solid var(--signal); }
+  .ladder .waypoint__bg::after { content: none; }
+}
+
+/* навыки внутри «Работы»: компактно, «подпись — чипы» */
+.skills-inline { margin-top: clamp(20px, 3vh, 32px); }
+.skills-inline__title { font-size: var(--fs-title); font-weight: 400; line-height: 1.2; margin-bottom: 10px; }
+.skills-inline__list { display: grid; gap: 10px 28px; }
+.skills-inline__row dt { font-size: var(--fs-small); margin-bottom: 4px; opacity: 0.85; }
+@media (min-width: 768px) { .skills-inline__list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* вводная пет-проектов: «≈ 70 % российских компонентов» одной строкой под заголовком */
+.showcase__intro { margin-top: 0.7em; max-width: 44em; font-size: var(--fs-body); line-height: 1.4; }
+.showcase__intro-fact { font-size: var(--fs-subhead); line-height: 1.25; display: block; margin-bottom: 0.25em; }
+.showcase__intro .fact__anchor { white-space: nowrap; }
+
+/* ---------- спавн: земля и взлётная площадка внизу страницы ---------- */
+.hero { --ground-h: clamp(96px, 17svh, 190px); min-height: 100svh; padding-bottom: calc(var(--ground-h) + 12px); }
+.hero__spawn { margin-bottom: 0.6em; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.85; }
+.hero__born { margin-top: 0.7em; font-size: var(--fs-caption); }
+.hero__born time { font-variant-numeric: tabular-nums; }
+.ground {
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--ground-h); z-index: 1; pointer-events: none;
+  background:
+    linear-gradient(to bottom, rgb(11 30 107 / 0) 0, rgb(11 30 107 / 0.25) 22%, rgb(11 30 107 / 0.78) 70%, #0b1e6b 100%),
+    radial-gradient(120% 90% at 55% 100%, rgb(255 79 0 / 0.16), transparent 60%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 26%);
+}
+.ground::before {
+  /* кромка плато, на которой стоит площадка */
+  content: ''; position: absolute; left: 0; right: 0; top: 26%; height: 2px; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.55) 30%, rgb(255 255 255 / 0.55) 70%, transparent);
+}
+.drone__pad {
+  display: block; width: min(70vw, 300px); aspect-ratio: 4.2; margin-top: -18px; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.18) 62%, transparent 64%), radial-gradient(closest-side, transparent 78%, var(--signal) 80% 86%, transparent 88%);
+  pointer-events: none; position: relative; z-index: -1;
+}
+@media (min-width: 1024px) {
+  .hero .drone__slot { top: auto; bottom: calc(var(--ground-h) * 0.74 + 2%); transform: translate(-50%, 0); }
+  .hero .drone.is-closeup .drone__slot { top: 69%; bottom: auto; transform: translate(-50%, -50%) scale(1.7); }
+  .drone__pad { position: absolute; left: 59%; bottom: calc(var(--ground-h) * 0.74 - 2.4vw); width: clamp(260px, 24vw, 480px); margin: 0; translate: -50% 0; z-index: 0; }
+}
+.site-footer__bg::before { background: #0b1e6b; }
+.site-footer { color: #f5f8ff; }
+.site-footer a, .site-footer button { color: inherit; }
 
 /* ---------- «Все проекты»: лента-дуга (R41) ---------- */
 .showcase__index { padding-inline: 0; }
@@ -1106,8 +1171,6 @@ html:not(.js) .route__list::before { content: ''; position: absolute; left: 29px
 .ribbon__btn[data-ribbon-prev]:hover svg { transform: translateX(-3px); }
 .ribbon__btn[data-ribbon-next]:hover svg { transform: translateX(3px); }
 .ribbon__btn:disabled { cursor: default; opacity: 0.45; }
-.ribbon__rail { position: relative; flex: 1; height: 1px; margin-left: 12px; background: rgb(11 30 107 / 0.45); }
-.ribbon__runner { position: absolute; left: 0; top: -1.5px; height: 4px; width: var(--rw, 20%); background: var(--signal); transform: translateX(var(--rx, 0px)); transform-origin: 0 50%; }
 @media (max-width: 767.98px) {
   .ribbon__track { gap: 24px; padding: 44px calc(50% - 39vw) 96px; }
   .ribbon__card { flex-basis: 78vw; }
