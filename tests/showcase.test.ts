@@ -95,14 +95,19 @@ describe('прогресс секции-витрины', () => {
     expect(pinProgress(-800, 1800, 1000)).toBe(1);
     expect(pinProgress(-2000, 1800, 1000)).toBe(1);
   });
-  it('С-ФС12: запасные кадры по шкале сцены — разнесённый 0,2…0,55, действие с 0,6, иначе общий вид', () => {
-    const all = { exploded: true, action: true };
+  it('С-ФС12 + ТЗ v3 п. 7: запасные кадры — действие с 0,6, иначе общий вид; разнесённого кадра нет', () => {
+    const all = { action: true };
     expect([0, 0.19, 0.2, 0.4, 0.549, 0.55, 0.59, 0.6, 1].map((p) => stillView(p, all)))
-      .toEqual(['hero', 'hero', 'exploded', 'exploded', 'exploded', 'hero', 'hero', 'action', 'action']);
-    // нет кадра действия — после сборки общий вид; нет разнесённого — всё время общий вид
-    expect(stillView(0.8, { exploded: true, action: false })).toBe('hero');
-    expect(stillView(0.3, { exploded: false, action: false })).toBe('hero');
-    expect(stillView(0.3, { exploded: false, action: true })).toBe('hero');
+      .toEqual(['hero', 'hero', 'hero', 'hero', 'hero', 'hero', 'hero', 'action', 'action']);
+    // нет кадра действия — всё время общий вид
+    expect(stillView(0.8, { action: false })).toBe('hero');
+    expect(stillView(0.3, { action: false })).toBe('hero');
+  });
+  it('ТЗ v3 п. 7: рендер не показывается «пока модель грузится» и не подменяется 3D-моделью (нет таймера STILL_WAIT_MS)', () => {
+    const src = readFileSync(join(import.meta.dirname, '../src/client/showcase.ts'), 'utf8');
+    expect(src).not.toMatch(/STILL_WAIT_MS\s*=/);
+    expect(src).not.toMatch(/setTimeout\([^)]*armStills|armStills[\s\S]{0,40}setTimeout/);
+    expect(src).not.toMatch(/data-exhibit-still="exploded"/);
   });
   it('вход снизу 0…1', () => {
     expect(enterProgress(1000, 1000)).toBe(0);

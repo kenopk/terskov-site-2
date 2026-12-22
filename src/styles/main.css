@@ -716,7 +716,7 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
 .exhibit__rail { position: relative; margin-top: 18px; height: 2px; background: rgb(11 30 107 / 0.16); pointer-events: none; overflow: hidden; }
 .exhibit__progress { position: absolute; inset: 0; background: var(--signal); transform-origin: 0 50%; transform: scaleX(var(--p, 0)); }
 
-/* запасные кадры (С-ФС12, шкала витрины сцены): общий вид → разнесённый на пине 0,2…0,55 → кадр действия с 0,6 (если есть);
+/* запасные кадры только без 3D (С-ФС12; ТЗ v3, п. 7 — разнесённого кадра нет): общий вид → кадр действия с 0,6 (если есть);
    выбор — data-still на секции (src/client/showcase.ts → stillView; только из кадров, что есть в разметке).
    Гаснут, когда сцена нарисовала модель (data-model-state='ready'); без сцены / при заморозке — остаются. */
 .exhibit__still {
@@ -725,11 +725,9 @@ html:not(.js) .drone__temp, .drone[data-state='rest'] .drone__temp, .drone[data-
 }
 .exhibit:not([data-still]) .exhibit__still--hero,
 .exhibit[data-still='hero'] .exhibit__still--hero,
-.exhibit[data-still='exploded'] .exhibit__still--exploded,
 .exhibit[data-still='action'] .exhibit__still--action { opacity: 1; }
 .exhibit[data-model-state='ready'] .exhibit__still { opacity: 0; }
 :is(.no-scene, .scene-frozen) .exhibit[data-model-state='ready']:is(:not([data-still]), [data-still='hero']) .exhibit__still--hero,
-:is(.no-scene, .scene-frozen) .exhibit[data-model-state='ready'][data-still='exploded'] .exhibit__still--exploded,
 :is(.no-scene, .scene-frozen) .exhibit[data-model-state='ready'][data-still='action'] .exhibit__still--action { opacity: 1; }
 /* движение кадра от прокрутки (не самодвижение): лёгкий доворот и наезд */
 html:not(.motion-reduced) .exhibit__still { transform: translateY(calc((0.5 - var(--p, 0)) * 5%)) rotate(calc((var(--p, 0) - 0.5) * -5deg)) scale(calc(0.93 + var(--p, 0) * 0.09)); }

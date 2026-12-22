@@ -215,7 +215,7 @@ afterEach(() => {
 });
 
 describe('витрина в контроллере', () => {
-  it('N2: «чей кадр» — dataset.showcaseTurn и report.showcaseTurn меняются на стыке; HUD-таб — препятствие подписям', async () => {
+  it('N2: «чей кадр» — dataset.showcaseTurn и report.showcaseTurn меняются на стыке; подписей частей нет (ТЗ v3 п. 7)', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const env = makeEnv();
     const turns: Array<[string, number]> = [];
@@ -227,20 +227,9 @@ describe('витрина в контроллере', () => {
     expect(env.items[0]!.frame.dataset.showcaseTurn).toBe('current');
     expect(env.items[1]!.frame.dataset.showcaseTurn).toBe('before');
     expect(turns.at(-1)).toEqual(['ter-1', 0]);
-    // подписи не на ярлыке HUD (N5): прямоугольник таба и бирок не пересекаются
-    const tabG = [...env.layer.querySelectorAll<SVGGElement>('[data-hud="ter-1"] > g')].find((g) => g.querySelector('text'))!;
-    const tm = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(tabG.getAttribute('transform')!)!;
-    const tabR = { left: Number(tm[1]), top: Number(tm[2]), right: Number(tm[1]) + Number(tabG.querySelector('rect')!.getAttribute('width')), bottom: Number(tm[2]) + 20 };
-    const tags = [...env.layer.querySelectorAll<HTMLElement>('.scene-part')].filter((t) => Number(t.style.opacity) > 0.3);
-    expect(tags.length).toBeGreaterThan(0);
-    for (const t of tags) {
-      const m = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(t.style.transform)!;
-      const x = Number(m[1]);
-      const y = Number(m[2]);
-      const w = Math.max(90, t.textContent!.length * 8.4 + 26);
-      const over = x < tabR.right && x + w > tabR.left && y < tabR.bottom && y + 32 > tabR.top;
-      expect(over, `${t.textContent} над табом`).toBe(false);
-    }
+    // ТЗ v3 п. 7: разнесённого вида с подписями частей нет — видимых бирок нет
+    const tags = [...env.layer.querySelectorAll<HTMLElement>('.scene-part')].filter((t) => Number(t.style.opacity) > 0.01);
+    expect(tags).toHaveLength(0);
     // за стык: второй проект владеет кадром
     env.setScroll(env.pinY(1, 0.2));
     await env.run(0.5);
@@ -255,7 +244,7 @@ describe('витрина в контроллере', () => {
     expect(status.s.status).toBe('running');
   });
 
-  it('прокрутка через трек: загрузка → появление → разнесённый вид с подписями → сборка → уход', async () => {
+  it('прокрутка через трек: загрузка → появление → собранная модель без подписей частей → действие → уход', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const env = await boot();
     const { run, setScroll, pinY, stage, exhibits, layer, status } = env;
@@ -267,54 +256,32 @@ describe('витрина в контроллере', () => {
     expect(exhibits).toContainEqual(['bsync-firmware', 'failed']); // 404 → запасной кадр
     expect(status.s.showcase['bsync-firmware']).toMatch(/^missing/);
 
-    // разнесённый вид, подписи (q 0,4)
+    // середина пина (q 0,4): модель собрана и поворачивается — ни разлёта, ни подписей частей (ТЗ v3 п. 7)
     setScroll(pinY(0, 0.4));
     await run(1.2);
     const host = env.items[0]!.frame!;
-    expect(host.dataset.showcasePhase).toBe('labels');
+    expect(host.dataset.showcasePhase).toBe('turn');
     expect(stage.overlayRenders).toBeGreaterThan(0);
-    const tags = [...layer.querySelectorAll<HTMLElement>('.scene-part')];
-    expect(tags.map((t) => t.textContent)).toEqual(['Микроконтроллер', 'Разъём']);
-    expect(Number(tags[0]!.style.opacity)).toBeGreaterThan(0.4);
-    expect(tags[0]!.style.transform).toMatch(/translate3d/);
-    // бирки в пределах окна
-    const m = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(tags[0]!.style.transform)!;
-    expect(Number(m[1])).toBeGreaterThanOrEqual(0);
-    expect(Number(m[2])).toBeLessThan(H);
+    const visibleTags = () => [...layer.querySelectorAll<HTMLElement>('.scene-part')].filter((t) => Number(t.style.opacity) > 0.01);
+    expect(visibleTags()).toHaveLength(0);
     // небо затемнено/размыто под витрину
     const [blur, dim] = stage.moods.at(-1)!;
     expect(blur).toBeGreaterThan(1);
     expect(dim).toBeGreaterThan(0.2);
-
-    // язык — подписи меняются без пересоздания
-    env.setLang('en');
-    env.emit('langchange', { lang: 'en', previous: 'ru' });
-    await run(0.1);
-    expect(tags[0]!.textContent).toBe('Microcontroller');
 
     // HUD: уголки-трекер и ярлык с названием и «модель временная»
     const hud = layer.querySelector<SVGGElement>('[data-hud="ter-1"]')!;
     expect(hud).toBeTruthy();
     expect(Number(hud.getAttribute('opacity'))).toBeGreaterThan(0.5);
     expect(hud.textContent).toContain('ui.droneTemporary');
-    // подписи не налезают друг на друга
-    const boxes = tags.filter((t) => Number(t.style.opacity) > 0.3).map((t) => {
-      const mm = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(t.style.transform)!;
-      return { l: Number(mm[1]), t: Number(mm[2]), r: Number(mm[1]) + 120, b: Number(mm[2]) + 32 };
-    });
-    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-      const a = boxes[i]!;
-      const b = boxes[j]!;
-      expect(a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t).toBe(false);
-    }
     // небо у кромки облаков
     expect(stage.alts.at(-1)!).toBeLessThan(0.6);
 
-    // сборка и «действие» к концу пина — подписи гаснут
+    // «действие» к концу пина — подписей по-прежнему нет
     setScroll(pinY(0, 0.97));
     await run(1);
     expect(host.dataset.showcasePhase).toBe('action');
-    expect(Number(tags[0]!.style.opacity || 0)).toBeLessThan(0.01);
+    expect(visibleTags()).toHaveLength(0);
 
     // уход: кадр уехал вверх
     setScroll(pinY(0, 1) + H + 10);
@@ -323,7 +290,7 @@ describe('витрина в контроллере', () => {
     expect(status.s.status).toBe('running');
   });
 
-  it('разнесённый вид двигает части модели и возвращает их', async () => {
+  it('ТЗ v3 п. 7: части модели не разлетаются ни на одном участке пина', async () => {
     const env = await boot();
     env.setScroll(firstTop - 0.5 * H);
     await env.run(0.6);
@@ -332,12 +299,11 @@ describe('витрина в контроллере', () => {
     const chip = () => scene.getObjectByName('chip')!;
     await env.run(0.3);
     const base = chip().position.clone();
-    env.setScroll(env.pinY(0, 0.5));
-    await env.run(1.2);
-    expect(chip().position.y - base.y).toBeGreaterThan(0.3);
-    env.setScroll(env.pinY(0, 0.97));
-    await env.run(1.2);
-    expect(chip().position.distanceTo(base)).toBeLessThan(1e-3);
+    for (const q of [0.1, 0.2, 0.35, 0.5, 0.65, 0.97]) {
+      env.setScroll(env.pinY(0, q));
+      await env.run(1.2);
+      expect(chip().position.distanceTo(base), `q ${q}`).toBeLessThan(1e-3);
+    }
   });
 
   it('дрон сопровождает витрину: маленький, в верхней полосе над моделью (не над плашкой); на стыке перелетает; после — возвращается', async () => {

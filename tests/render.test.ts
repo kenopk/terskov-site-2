@@ -130,9 +130,10 @@ describe('renderPage: главная', () => {
     const one = d.querySelector('[data-exhibit="one-repo"]')!;
     expect(one.getAttribute('data-model-state')).toBe('pending');
     const imgs = [...one.querySelectorAll('img[data-exhibit-still]')];
-    expect(imgs.map((i) => i.getAttribute('data-exhibit-still'))).toEqual(['hero', 'exploded', 'action']);
+    // ТЗ v3 п. 7: разнесённого кадра нет — только общий вид и кадр действия
+    expect(imgs.map((i) => i.getAttribute('data-exhibit-still'))).toEqual(['hero', 'action']);
     // N6: адрес не в src — грузится, только когда страница подставит кадр (сцена 'failed' / без сцены)
-    expect(imgs.map((i) => [i.getAttribute('src'), i.getAttribute('data-src')])).toEqual([[null, '/repo/h.webp'], [null, '/repo/e.webp'], [null, '/repo/x.webp']]);
+    expect(imgs.map((i) => [i.getAttribute('src'), i.getAttribute('data-src')])).toEqual([[null, '/repo/h.webp'], [null, '/repo/x.webp']]);
     expect(one.querySelector('noscript')?.innerHTML).toContain('src="/repo/h.webp"');
     for (const img of imgs) {
       expect(img.getAttribute('loading')).toBe('lazy');

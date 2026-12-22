@@ -83,26 +83,28 @@ describe('состояние кадра по прокрутке', () => {
     expect(rate(0.3, 0.5)).toBeLessThan(rate(0, 1));
   });
 
-  it('разлёт: собран → раскрыт → держит → собран обратно → действие; подписи — на раскрытом', () => {
-    const seq = [0, 0.12, 0.32, 0.4, 0.56, 0.7, 1].map((q) => at(pinY(q)));
-    expect(seq[0]!.explode).toBe(0);
-    expect(seq[1]!.explode).toBeGreaterThan(0.2);
-    expect(seq[1]!.phase).toBe('explode');
-    expect(seq[2]!.explode).toBe(1);
-    expect(seq[3]!.explode).toBe(1);
-    expect(seq[3]!.labels).toBeGreaterThan(0.9);
-    expect(seq[3]!.phase).toBe('labels');
-    expect(seq[4]!.phase).toBe('collapse');
-    expect(seq[4]!.labels).toBe(0);
-    expect(seq[5]!.explode).toBe(0);
-    expect(seq[5]!.phase).toBe('action');
-    expect(seq[5]!.actionTrigger).toBe(true);
-    expect(seq[2]!.actionTrigger).toBe(false);
-    // орбита HUD видна на раскрытом виде; скан — на раскрытии (разлёт наружу)
-    expect(seq[3]!.orbit).toBeGreaterThan(0.5);
+  it('ТЗ v3 п. 7: модель всё время собрана — ни разлёта, ни подписей частей; поворот → действие', () => {
+    const qs = [0, 0.04, 0.12, 0.2, 0.32, 0.4, 0.5, 0.56, 0.7, 1];
+    const seq = qs.map((q) => at(pinY(q)));
+    for (const s of seq) {
+      expect(s.explode).toBe(0);
+      expect(s.explodeOut).toBe(0);
+      expect(s.labels).toBe(0);
+      expect(s.labelsOut).toBe(false);
+      expect(['turn', 'action']).toContain(s.phase);
+    }
+    // по всему треку — ни одной фазы разлёта/подписей/сборки
+    for (let y = track.top - VH + 1; y < track.top + track.height; y += 13) {
+      const s = at(y);
+      expect(s.explode).toBe(0);
+      expect(['hidden', 'enter', 'turn', 'action', 'exit']).toContain(s.phase);
+    }
+    expect(at(pinY(0.32)).actionTrigger).toBe(false);
+    expect(at(pinY(0.7)).phase).toBe('action');
+    expect(at(pinY(0.7)).actionTrigger).toBe(true);
+    // орбита HUD остаётся (не разлёт): видна в середине пина
+    expect(at(pinY(0.4)).orbit).toBeGreaterThan(0.5);
     expect(seq[0]!.orbit).toBe(0);
-    expect(seq[1]!.explodeOut).toBeGreaterThan(0);
-    expect(seq[1]!.explodeOut).toBeLessThan(1);
   });
 
   it('выход: модель поднимается, уходит вглубь и гаснет', () => {
@@ -115,9 +117,9 @@ describe('состояние кадра по прокрутке', () => {
     expect(b.explode).toBe(0);
   });
 
-  it('запасной кадр (без 3D): «разнесённый» в середине пина, иначе общий', () => {
+  it('запасной кадр (без 3D): всегда общий вид — разнесённого нет', () => {
     expect(staticView(trackProgress(pinY(0.1), VH, track), win)).toBe('hero');
-    expect(staticView(trackProgress(pinY(0.35), VH, track), win)).toBe('exploded');
+    expect(staticView(trackProgress(pinY(0.35), VH, track), win)).toBe('hero');
     expect(staticView(trackProgress(pinY(0.95), VH, track), win)).toBe('hero');
   });
 });

@@ -23,16 +23,14 @@ export interface PinWindow {
 
 /**
  * Хореография витрины (раунд 2: R23, R33–R36). Доли — от отрезка закрепления (q) или от входа/выхода.
- * Порядок: вход из дымки → разнесённый вид с подписями → сборка → «действие устройства» → уход в дымку.
+ * Порядок: вход из дымки → поворот собранной модели → «действие устройства» → уход в дымку.
+ * Разнесённого вида и подписей частей нет (ТЗ v3, п. 7: в пет-проектах сразу 3D-модель, без «Собрать/разобрать»):
+ * explode и labels в состоянии всегда 0 — модель всё время собрана.
  * Вход следующей модели и уход предыдущей перекрываются на стыке (общая высота окна): пустого неба нет.
  */
 export const SHOWCASE = {
   /** вход (кадр выезжает снизу): модель выходит из дымки — из глубины, проявляется во второй половине входа */
   enter: { opacity: [0.36, 0.78], scaleFrom: 0.86, depthFrom: 2.6, ease: 'enter' as const },
-  /** разлёт частей (q): наружу — traverse, сборка — тоже traverse в обратную сторону */
-  explode: { out: [0.04, 0.3], collapse: [0.46, 0.66], ease: 'traverse' as const, stagger: 0.45 },
-  /** подписи частей (q): появление по одной (gust), уход вместе (exit) */
-  labels: { in: [0.16, 0.34], out: [0.44, 0.5], stagger: 0.55 },
   /** HUD: пунктирная орбита-эллипс (q) */
   orbit: { in: [0.12, 0.3], out: [0.5, 0.68] },
   /** «действие устройства»: порог запуска (q); проигрывание — по времени (core/actions.ts) */
@@ -53,7 +51,11 @@ export const SHOWCASE = {
   minPin: 0.12,
 };
 
-export type ShowcasePhase = 'hidden' | 'enter' | 'turn' | 'explode' | 'labels' | 'collapse' | 'action' | 'exit';
+export type ShowcasePhase = 'hidden' | 'enter' | 'turn' | 'action' | 'exit';
+
+/** Ступени разлёта/подписей для partProgress/labelProgress (сам разлёт в витрине выключен — explode = 0) */
+const PART_STAGGER = 0.45;
+const LABEL_STAGGER = 0.55;
 
 export interface ShowcaseState {
   visible: boolean;
@@ -167,25 +169,12 @@ export function showcaseState(u: number, w: PinWindow, eases: Pick<Eases, 'enter
     scale = 1;
   }
 
-  // разлёт: наружу и обратно (обе половины — traverse)
-  const out = seg(q, S.explode.out[0]!, S.explode.out[1]!);
-  const back = seg(q, S.explode.collapse[0]!, S.explode.collapse[1]!);
-  const explode = u <= ps || u >= pe ? 0 : out * (1 - back);
-
-  const lin = seg(q, S.labels.in[0]!, S.labels.in[1]!);
-  const lout = seg(q, S.labels.out[0]!, S.labels.out[1]!);
-  const labelsOut = lout > 0;
-  const labels = u <= ps || u >= pe ? 0 : labelsOut ? 1 - lout : lin;
-
   const orbit = u <= ps || u >= pe ? 0 : eases.enter(seg(q, S.orbit.in[0]!, S.orbit.in[1]!)) * (1 - eases.exit(seg(q, S.orbit.out[0]!, S.orbit.out[1]!)));
   const actionTrigger = u >= ps + S.action.at * (pe - ps);
 
   let phase: ShowcasePhase;
   if (u < ps) phase = 'enter';
   else if (u > pe) phase = 'exit';
-  else if (labels > 0.01 && !labelsOut) phase = 'labels';
-  else if (back > 0 && explode > 0.001) phase = 'collapse';
-  else if (out > 0 && explode > 0.001) phase = 'explode';
   else if (actionTrigger) phase = 'action';
   else phase = 'turn';
 
@@ -198,10 +187,10 @@ export function showcaseState(u: number, w: PinWindow, eases: Pick<Eases, 'enter
     rise,
     yawDeg: yaw,
     pitchDeg: pitch,
-    explode,
-    explodeOut: u <= ps || u >= pe ? 0 : out,
-    labels,
-    labelsOut,
+    explode: 0,
+    explodeOut: 0,
+    labels: 0,
+    labelsOut: false,
     orbit,
     actionTrigger,
     mood: clamp(opacity, 0, 1),
@@ -212,7 +201,7 @@ export function showcaseState(u: number, w: PinWindow, eases: Pick<Eases, 'enter
  * Ступенчатый разлёт: часть ранга r из n начинает раньше младших; при сборке (тот же параметр убывает)
  * порядок сам выходит обратным — «последней ушла, первой вернулась». ease — traverse.
  */
-export function partProgress(explode: number, rank: number, n: number, ease: Ease, stagger = SHOWCASE.explode.stagger): number {
+export function partProgress(explode: number, rank: number, n: number, ease: Ease, stagger = PART_STAGGER): number {
   if (n <= 1) return ease(clamp(explode, 0, 1));
   const start = (rank / (n - 1)) * stagger;
   return ease(clamp((explode - start) / (1 - stagger), 0, 1));
@@ -222,7 +211,7 @@ export function partProgress(explode: number, rank: number, n: number, ease: Eas
 export function labelProgress(labels: number, out: boolean, i: number, n: number, eases: Pick<Eases, 'gust' | 'exit'>): number {
   if (out) return 1 - eases.exit(1 - clamp(labels, 0, 1));
   if (n <= 1) return eases.gust(clamp(labels, 0, 1));
-  const st = SHOWCASE.labels.stagger;
+  const st = LABEL_STAGGER;
   const start = (i / (n - 1)) * st;
   return eases.gust(clamp((labels - start) / (1 - st), 0, 1));
 }
@@ -294,11 +283,9 @@ export function escortWeight(scrollY: number, vh: number, tracks: readonly Track
   return ease(inW) * (1 - ease(outW));
 }
 
-/** Запасной кадр без 3D (reduced motion, нет WebGL, нет модели): какой рендер показать (разнесённый — q 0,2…0,55). */
-export function staticView(u: number, w: PinWindow): 'hero' | 'exploded' {
-  if (!(u > 0 && u < 1)) return 'hero';
-  const q = (u - w.ps) / (w.pe - w.ps);
-  return q >= 0.2 && q <= 0.55 ? 'exploded' : 'hero';
+/** Запасной кадр без 3D (reduced motion, нет WebGL, нет модели): всегда общий вид — разнесённого вида нет (ТЗ v3, п. 7). */
+export function staticView(_u: number, _w: PinWindow): 'hero' {
+  return 'hero';
 }
 
 /** Плавный скраб: догоняет цель с экспоненциальным сглаживанием; большой скачок (якорь) — сразу. */

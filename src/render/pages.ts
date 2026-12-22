@@ -407,7 +407,7 @@ const featuredOf = (c: RenderContext) => c.content.projects.filter((p) => p.feat
  * N6 (раунд 2): без src — адрес в data-src, страница ставит src, только когда кадр нужен (src/client/showcase.ts →
  * armStills); при работающей сцене ≈1 МБ рендеров не грузится. Без JS — общий вид в <noscript>.
  */
-function exhibitStill(img: ImageRef | undefined, kind: 'hero' | 'exploded' | 'action'): string {
+function exhibitStill(img: ImageRef | undefined, kind: 'hero' | 'action'): string {
   if (!img) return '';
   const a = { class: `exhibit__still exhibit__still--${kind}`, width: img.width, height: img.height, alt: '', loading: 'lazy', decoding: 'async', 'data-exhibit-still': kind };
   const deferred = `<img${attrs({ ...a, 'data-src': img.src })}>`;
@@ -436,7 +436,8 @@ function exhibit(c: RenderContext, t: T, p: Project, i: number): string {
   const a = c.assets.exhibits?.[p.slug];
   const temporary = a?.temporary ?? p.media?.temporary ?? false;
   const hasModel = Boolean(p.media);
-  const stills = `${exhibitStill(a?.hero, 'hero')}${exhibitStill(a?.exploded, 'exploded')}${exhibitStill(a?.action, 'action')}`;
+  // ТЗ v3, п. 7: разнесённого кадра нет — только общий вид и кадр действия (запасные, без 3D)
+  const stills = `${exhibitStill(a?.hero, 'hero')}${exhibitStill(a?.action, 'action')}`;
   const tags = p.tags.length ? `<ul class="exhibit__tags">${p.tags.map((g) => `<li class="exhibit__tag">${esc(g)}</li>`).join('')}</ul>` : '';
   // R35: крупно — короткое название (1–2 строки), мелко — полное (пусто, если совпадает), одна строка-суть,
   // статус и теги, кнопка; прогресс проекта — тонкая полоса внутри плашки
