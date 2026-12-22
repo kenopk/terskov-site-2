@@ -188,7 +188,7 @@ describe('лицензии (Л1–Л6)', () => {
   it('страница авторов ссылается на тексты лицензий в составе сайта', () => {
     const doc = parse(renderPage(ctx({ route: 'credits' })));
     const hrefs = [...doc.querySelectorAll('.credits__files a')].map((a) => a.getAttribute('href'));
-    expect(hrefs).toEqual(['/licenses/OFL-Commissioner.txt', '/licenses/OFL-PT-Mono.txt', '/licenses/third-party.md']);
+    expect(hrefs).toEqual(['/licenses/OpenGostTypeB-Regular.LICENSE.txt', '/licenses/OFL-Commissioner.txt', '/licenses/OFL-PT-Mono.txt', '/licenses/third-party.md']);
   });
 
   it('vite: build.license и баннер уведомлений', () => {

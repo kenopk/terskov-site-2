@@ -7,6 +7,16 @@
  */
 
 /* ---------- шрифты ---------- */
+/* v3.2: заголовки и текст — OpenGost Type B 0.3 (SIL OFL 1.1, TTF без изменений — Reserved Font Name; лицензия —
+   dist/licenses/). Начертание одно — Regular: жирный и курсив не подделываем (font-synthesis: none), акцент — размером
+   и цветом. Commissioner — запасной (те же метрики подгружаются, пока грузится OpenGost; ему нужен оригинальный наклон). */
+@font-face {
+  font-family: 'OpenGost Type B';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../../assets/fonts/OpenGostTypeB-Regular.ttf') format('truetype');
+}
 @font-face {
   font-family: 'Commissioner';
   font-style: oblique 0deg 12deg;
@@ -51,7 +61,7 @@
   --slant: 12deg;
   --tan: 0.2126;
 
-  --sans: 'Commissioner', 'Commissioner Fallback', 'Trebuchet MS', Arial, sans-serif;
+  --sans: 'OpenGost Type B', 'Commissioner', 'Commissioner Fallback', 'Trebuchet MS', Arial, sans-serif;
   --mono: 'PT Mono', 'Courier New', monospace;
 
   --fs-display: clamp(3.75rem, 1.6143rem + 8.7619vw, 11.5rem);

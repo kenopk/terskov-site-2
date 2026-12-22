@@ -224,11 +224,12 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
   const withModel = Object.values(exhibits).filter((x) => x.model).length;
   log(`✔ витрина: ${Object.keys(exhibits).length} проектов с моделью в project.json, файлов моделей: ${withModel}${preview ? ' (как .gltf.json)' : ''}`);
 
-  const fonts = (entry.assets ?? []).filter((a) => /commissioner-(latin|cyrillic)-standard.*\.woff2$/.test(basename(a)));
+  // v3.2: основной шрифт — OpenGost Type B (Commissioner — запасной, грузится только при нужде)
+  const fonts = (entry.assets ?? []).filter((a) => /OpenGostTypeB-Regular.*\.ttf$/.test(basename(a)));
   const assets: RenderContext['assets'] = {
     scripts: [config.base + entry.file],
     styles: (entry.css ?? []).map((c) => config.base + c),
-    preload: fonts.map((f) => ({ href: config.base + f, as: 'font' as const, type: 'font/woff2' })),
+    preload: fonts.map((f) => ({ href: config.base + f, as: 'font' as const, type: 'font/ttf' })),
     poster,
     stills,
     exhibits,

@@ -800,6 +800,18 @@
   "credits": [
     {
       "item": {
+        "ru": "Шрифт OpenGost Type B (заголовки и текст)",
+        "en": "OpenGost Type B typeface (headings and text)"
+      },
+      "author": "Nikita Volchenkov, Valek Filippov",
+      "license": {
+        "ru": "SIL Open Font License 1.1",
+        "en": "SIL Open Font License 1.1"
+      },
+      "url": "https://bitbucket.org/fat_angel/opengostfont"
+    },
+    {
+      "item": {
         "ru": "Шрифт Commissioner",
         "en": "Commissioner typeface"
       },

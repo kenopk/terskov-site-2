@@ -219,7 +219,7 @@ ${pdfLink(c, t, 'ui.resumePdfShort', 'site-header__pdf')}
 }
 
 /** Тексты лицензий в dist/licenses/ (заявки исследователя Л1, Л2): OFL шрифтов и сводка сторонних пакетов (Vite build.license). */
-export const LICENSE_FILES = ['OFL-Commissioner.txt', 'OFL-PT-Mono.txt', 'third-party.md'] as const;
+export const LICENSE_FILES = ['OpenGostTypeB-Regular.LICENSE.txt', 'OFL-Commissioner.txt', 'OFL-PT-Mono.txt', 'third-party.md'] as const;
 
 function creditsBody(c: RenderContext, t: T, level: 2 | 3): string {
   const { credits, background } = c.content.site;
