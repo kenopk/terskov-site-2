@@ -35,7 +35,7 @@ export function buildDictionaries({ site, drone, projects, certificates = [] }: 
       d['person.birth'] = `${dd}.${m}.${y}`;
     }
     // документы об образовании (R51): факты — только из certificates.json; примечание — только на русском
-    // (в файле нет перевода), служебные пометки («[УТОЧНИТЬ]», «На документе…») не выводятся
+    // (в файле нет перевода), служебные пометки — в поле todo, на сайт не выводятся; «На документе…» тоже не выводится
     certificates.forEach((c, i) => {
       put(`cert.${i}.kind`, c.kind);
       put(`cert.${i}.title`, c.title);
@@ -111,7 +111,7 @@ export function buildDictionaries({ site, drone, projects, certificates = [] }: 
       p.links.forEach((l, i) => put(`project.${p.slug}.link.${i}`, l.label));
       d[`project.${p.slug}.reposCount`] = site.ui.reposCount[lang].replace('{n}', String(p.links.length));
     }
-    // Значение выноски: своё или «[УТОЧНИТЬ]» / «[TBC]» по языку (Ф5)
+    // Значение выноски: своё или ui.calloutPending по языку (Ф5)
     drone.callouts.forEach((c, i) => { if (!c.value) d[`callout.${i}.value`] = site.ui.calloutPending[lang]; });
     d['ui.copyright'] = site.ui.copyright[lang].replace('{year}', String(new Date().getFullYear()));
     out[lang] = d;

@@ -366,8 +366,8 @@
       "en": "High Technology Championship, regional stage — skill “Manufacturing and Maintenance of Aircraft On-board Radio-Electronic Systems” (main track)"
     },
     "org": {
-      "ru": "Комитет по образованию [УТОЧНИТЬ: город на документе не написан, есть герб Санкт-Петербурга]",
-      "en": "Committee on Education [TO CONFIRM]"
+      "ru": "Комитет по образованию",
+      "en": "Committee on Education"
     },
     "date": null,
     "hours": null,
@@ -375,11 +375,12 @@
     "group": "other",
     "order": 13,
     "period": null,
-    "note": "[УТОЧНИТЬ] дата/год на документе отсутствуют",
+    "note": null,
     "orientation": "portrait",
     "pdfRotatedInPreview": false,
     "pdfShows": "номеров нет (подпись, печать)",
-    "sortBy": null
+    "sortBy": null,
+    "todo": "УТОЧНИТЬ: город на документе не написан (есть герб Санкт-Петербурга); дата/год на документе отсутствуют"
   },
   {
     "slug": "etudrive-robotics-festival-leti",
@@ -401,10 +402,11 @@
     "group": "other",
     "order": 14,
     "period": null,
-    "note": "[УТОЧНИТЬ] дата/год на документе отсутствуют",
+    "note": null,
     "orientation": "portrait",
     "pdfRotatedInPreview": false,
     "pdfShows": "номеров нет (подпись, печать)",
-    "sortBy": null
+    "sortBy": null,
+    "todo": "УТОЧНИТЬ: дата/год на документе отсутствуют"
   }
 ]

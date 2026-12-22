@@ -304,6 +304,8 @@ export const certificateSchema = z.object({
   qualification: localized.nullable().optional(),
   period: z.object({ from: isoDate, to: isoDate }).nullable(),
   note: z.string().nullable().optional(),
+  /** Служебная пометка для редактора («УТОЧНИТЬ…»): на сайт и в PDF не выводится */
+  todo: z.string().optional(),
   appendixOf: z.string().optional(),
   orientation: z.enum(['landscape', 'portrait']),
 });
