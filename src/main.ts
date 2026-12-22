@@ -70,7 +70,9 @@ function boot() {
   if (d.route !== 'home') return;
 
   // ---------- главная ----------
-  const events = new Emitter<SceneEvents>();
+  // v7 (заявка сцены, docs/requests/scene.md): событие 'projectselect' — выбранная строка перечня проектов
+  type PageEvents = SceneEvents & { projectselect: { slug: string | null } };
+  const events = new Emitter<PageEvents>();
   const loaders = import.meta.glob<SceneModule>('./scene/index.ts');
   const loadScene = loaders['./scene/index.ts'];
   const view = document.querySelector<HTMLElement>('[data-view-col]');
@@ -200,12 +202,36 @@ function boot() {
     shownSlug = now;
     if (now) events.emit('showcase', { slug: now, active: true });
   };
-  document.addEventListener(PROJECT_SELECT_EVENT, syncShowcase);
+  type ApiV7 = SceneApi & { showProject?(slug: string | null): void };
+  document.addEventListener(PROJECT_SELECT_EVENT, () => {
+    const slug = sheet.selected();
+    events.emit('projectselect', { slug });
+    (sceneApi as ApiV7 | null)?.showProject?.(slug);
+    syncShowcase();
+  });
   document.addEventListener(SHEET_CHANGE_EVENT, syncShowcase);
 
+  const stillOf = (slug: string) => document.querySelector<HTMLElement>(`[data-project-still="${CSS.escape(slug)}"]`);
   const setModelState = (slug: string, state: string) => {
     document.getElementById(`project-${slug}`)?.setAttribute('data-model-state', state);
-    document.querySelector(`[data-project-still="${CSS.escape(slug)}"]`)?.classList.toggle('is-fallback', state === 'failed');
+    const still = stillOf(slug);
+    if (!still) return;
+    still.classList.toggle('is-fallback', state === 'failed');
+    // статичный рендер вместо модели (телефон без моделей, модель не загрузилась): грузим только сейчас
+    if (state === 'failed' && still instanceof HTMLImageElement && !still.src && still.dataset.src) {
+      if (still.dataset.srcset) still.srcset = still.dataset.srcset;
+      still.src = still.dataset.src;
+    }
+  };
+  /** v7: область модели в окне (px окна браузера) — статичный рендер встаёт ровно туда, где была бы модель */
+  const placeStill = (slug: string, rect: { left: number; top: number; width: number; height: number } | null) => {
+    const still = stillOf(slug);
+    if (!still) return;
+    if (!rect) { still.style.removeProperty('left'); still.style.removeProperty('top'); still.style.removeProperty('width'); still.style.removeProperty('height'); still.style.removeProperty('transform'); return; }
+    const w = win.getBoundingClientRect();
+    Object.assign(still.style, {
+      left: `${rect.left - w.left}px`, top: `${rect.top - w.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, transform: 'none',
+    });
   };
 
   if (!loadScene) {
@@ -290,6 +316,7 @@ function boot() {
       state: (s) => { if (s === 'failed') sceneFailed(); },
       firstFrame: () => { root.classList.add('scene-ready'); view?.classList.add('has-scene'); },
       exhibit: (slug, state) => setModelState(slug, state),
+      modelRect: (target, rect) => { if (target !== 'drone') placeStill(target, rect); },
     },
   };
 

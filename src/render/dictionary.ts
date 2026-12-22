@@ -7,7 +7,7 @@ import type { Content } from '../content/content.ts';
 import { leadOf, ribbonOrder, shortTitleOf, titleSubOf } from '../content/projects.ts';
 import { LANGS, type Lang, type Localized, STATUSES, UI_KEYS } from '../content/schema.ts';
 import { splitPair } from '../shared/text.ts';
-import { LABELS } from './labels.ts';
+import { LABELS, SCENE_LABELS } from './labels.ts';
 
 export type Dict = Record<string, string>;
 export type Dictionaries = Record<Lang, Dict>;
@@ -24,6 +24,7 @@ export function buildDictionaries({ site, drone, projects, certificates = [] }: 
     put('site.role', site.role);
     // v3.1: подписи листа (src/render/labels.ts) и основная надпись (site.json → person)
     for (const [k, v] of Object.entries(LABELS)) put(`v31.${k}`, v);
+    for (const [k, v] of Object.entries(SCENE_LABELS)) put(k, v);
     if (site.person) {
       const p = site.person;
       put('person.surname', p.surname);

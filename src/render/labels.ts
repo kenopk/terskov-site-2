@@ -57,7 +57,7 @@ export const LABELS = {
   'view.title': L('Вид А', 'View A'),
   'view.scale': L('(1:50)', '(1:50)'),
   'view.alt': L('высота вида: {m} м', 'view altitude: {m} m'),
-  'view.pad': L('площадка', 'pad'),
+  'view.pad': L('площадка', 'helipad'),
   'view.aria': L('Вид А: трёхмерная сцена — дрон взлетает с площадки и набирает высоту по мере прокрутки. Модель временная', 'View A: 3D scene — the drone takes off from the pad and climbs as you scroll. Temporary model'),
   // шапка и визитка
   'card.open': L('Визитка', 'Card'),
@@ -76,3 +76,10 @@ export const LABELS = {
 } as const satisfies Record<string, Localized>;
 
 export type LabelKey = keyof typeof LABELS;
+
+/** Подписи выносок сцены в окне «Вид А» (ключи без префикса: ctx.t('scene.leader.*'), docs/requests/scene.md). */
+export const SCENE_LABELS = {
+  'scene.leader.pad': L('площадка', 'helipad'),
+  'scene.leader.cloudBase': L('нижняя кромка облаков 300 м', 'cloud base 300 m'),
+  'scene.leader.cloudTop': L('верхняя кромка облаков 700 м', 'cloud tops 700 m'),
+} as const satisfies Record<string, Localized>;

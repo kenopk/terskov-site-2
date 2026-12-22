@@ -373,6 +373,13 @@ h1, h2, h3, h4 { font-weight: 400; }
 .view.is-projects .view__drone { left: 18%; top: 18%; width: 26%; }
 .view.is-projects:not(.has-scene) [data-project-still].is-on { display: block !important; }
 .view.is-projects:not(.has-scene) .view__cover.is-on { display: flex !important; }
+/* живая сцена без модели проекта (телефон, модель не загрузилась): рендер в области модели (report.modelRect) */
+.view.is-projects .view__still.is-on.is-fallback { display: block !important; object-fit: contain; }
+.view.is-projects .view__cover.is-on.is-fallback { display: flex !important; }
+/* выноски дрона живой сцены (если сцена включит): слой окна, бирки ставит сцена */
+.callouts.is-live { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.callouts.is-live .callout { position: absolute; left: 0; top: 0; padding: 2px 6px; background: var(--paper); border: var(--lt) solid var(--ink); font: var(--fs-label)/1.2 var(--gost-a); opacity: 0; }
+.callouts.is-live .callout.is-on { opacity: 1; }
 
 .motion-ctl { display: flex; gap: var(--s2); margin-top: var(--s2); }
 .motion-ctl__btn {
