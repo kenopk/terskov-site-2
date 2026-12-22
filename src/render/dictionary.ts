@@ -7,13 +7,14 @@ import type { Content } from '../content/content.ts';
 import { leadOf, ribbonOrder, shortTitleOf, titleSubOf } from '../content/projects.ts';
 import { LANGS, type Lang, type Localized, STATUSES, UI_KEYS } from '../content/schema.ts';
 import { splitPair } from '../shared/text.ts';
+import { LABELS } from './labels.ts';
 
 export type Dict = Record<string, string>;
 export type Dictionaries = Record<Lang, Dict>;
 
 const STATUS_UI = { idea: 'statusIdea', 'in-progress': 'statusInProgress', done: 'statusDone' } as const;
 
-export function buildDictionaries({ site, drone, projects }: Content): Dictionaries {
+export function buildDictionaries({ site, drone, projects, certificates = [] }: Content): Dictionaries {
   const out = {} as Dictionaries;
   for (const lang of LANGS) {
     const d: Dict = {};
@@ -21,6 +22,30 @@ export function buildDictionaries({ site, drone, projects }: Content): Dictionar
 
     put('site.name', site.name);
     put('site.role', site.role);
+    // v3.1: подписи листа (src/render/labels.ts) и основная надпись (site.json → person)
+    for (const [k, v] of Object.entries(LABELS)) put(`v31.${k}`, v);
+    if (site.person) {
+      const p = site.person;
+      put('person.surname', p.surname);
+      put('person.givenNames', p.givenNames);
+      put('person.education', p.education);
+      d['person.short'] = `${p.surname[lang]} ${p.givenNames[lang].split(/\s+/).map((w) => `${w[0]}.`).join(' ')}`;
+      const [y, m, dd] = p.birthDate.split('-');
+      d['person.birth'] = `${dd}.${m}.${y}`;
+    }
+    // документы об образовании (R51): факты — только из certificates.json; примечание — только на русском
+    // (в файле нет перевода), служебные пометки («[УТОЧНИТЬ]», «На документе…») не выводятся
+    certificates.forEach((c, i) => {
+      put(`cert.${i}.kind`, c.kind);
+      put(`cert.${i}.title`, c.title);
+      put(`cert.${i}.org`, c.org);
+      if (c.qualification) put(`cert.${i}.qual`, c.qualification);
+      const note = c.note && lang === 'ru' && !/УТОЧНИТЬ|На документе|^\[/.test(c.note) ? c.note : '';
+      d[`cert.${i}.note`] = note;
+      d[`cert.${i}.open`] = `${LABELS['spec.open'][lang]}: ${c.title[lang]}`;
+      d[`cert.${i}.alt`] = `${c.kind[lang]}: ${c.title[lang]}, ${c.org[lang]}`;
+    });
+    d['v31.projects.allCount'] = LABELS['projects.allCount'][lang].replace('{n}', String(projects.length));
     for (const [route, m] of Object.entries(site.meta)) {
       put(`meta.${route}.title`, m.title);
       put(`meta.${route}.description`, m.description);

@@ -83,14 +83,19 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     if (pct) pct.textContent = `${Math.round(f * 100)}\u00a0%`;
   };
 
-  // HUD-панель (раунд 2): видно последние строки, старые уходят вверх под маску
+  // О1 (v3.1): строка лога — одна строка без переноса и обрезки (white-space: pre, ширина по длинной строке);
+  // курсор — внутри текущей строки, сразу после текста; старые строки уходят вверх
   const follow = () => { log.scrollTop = log.scrollHeight; };
+  /** Строка: <span.preloader__line><span.preloader__text>текст</span><курсор></span> */
   const newLine = () => {
     const line = document.createElement('span');
     line.className = 'preloader__line';
-    log.append(line, cursor);
+    const text = document.createElement('span');
+    text.className = 'preloader__text';
+    line.append(text, cursor);
+    log.append(line);
     follow();
-    return line;
+    return text;
   };
 
   const typeLine = async (text: string) => {
@@ -110,7 +115,7 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     printing = true;
     while (queue.length) {
       if (!firstCharAt) firstCharAt = now();
-      const first = log.childElementCount <= 1;
+      const first = log.childElementCount === 0;
       const text = queue.shift()!;
       const isReady = text.endsWith(o.lines.ready ?? '\u0000');
       if ((queue.length === 0 || first || isReady) && !o.reduced && !skipped) await typeLine(text);
@@ -171,10 +176,9 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     cursor.remove();
     const each = Math.min(M.preloader.foldEach, M.preloader.foldMax / Math.max(1, lines.length - 1));
     const short = skipped || o.repeat;
-    // мир под прелоадером уже виден (раунд 2): гаснут строки, HUD-панель уезжает за левый край — только transform
-    // (opacity предка убрала бы размытие панели, README «backdrop root»); дрон в это время уже влетает
-    tl.to(lines.slice(-7), { y: '-0.6em', opacity: 0, duration: M.short, ease: 'exit', stagger: each }, short ? 0 : M.preloader.hold)
-      .to(o.root.querySelector('.preloader__plate'), { xPercent: -135, duration: short ? 0.4 : 0.6, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2);
+    // v3.1: строки гаснут снизу вверх, затем лист лоадера уходит (прозрачность — фон непрозрачный, размытия нет)
+    tl.to(lines.slice(-7), { opacity: 0, duration: M.short, ease: 'exit', stagger: each }, short ? 0 : M.preloader.hold)
+      .to(o.root, { opacity: 0, duration: short ? 0.3 : 0.45, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2);
   };
 
   // ---- пропуск ----

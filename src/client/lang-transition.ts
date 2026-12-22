@@ -25,7 +25,7 @@ function visibleTexts(): HTMLElement[] {
 }
 
 function anchorNow(): Anchor | null {
-  const blocks = document.querySelectorAll<HTMLElement>('main section, .site-footer');
+  const blocks = document.querySelectorAll<HTMLElement>('main section, .sheet-foot');
   for (const el of blocks) {
     const top = el.getBoundingClientRect().top;
     if (el.getBoundingClientRect().bottom > 0) return { el, top };

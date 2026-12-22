@@ -21,6 +21,7 @@ import { type BuildConfig, resolveConfig } from './config.ts';
 import { readContent } from './content-fs.ts';
 import { generateImages, srcset } from './images.ts';
 import { previewDroneModel, projectMedia } from './project-media.ts';
+import { certificateAssets } from './certificates.ts';
 
 export type BuildMode = 'full' | 'preview';
 
@@ -224,14 +225,19 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
   const withModel = Object.values(exhibits).filter((x) => x.model).length;
   log(`✔ витрина: ${Object.keys(exhibits).length} проектов с моделью в project.json, файлов моделей: ${withModel}${preview ? ' (как .gltf.json)' : ''}`);
 
-  const fonts = (entry.assets ?? []).filter((a) => /commissioner-(latin|cyrillic)-standard.*\.woff2$/.test(basename(a)));
+  const certificates = await certificateAssets(content, { root, outDir, base: config.base, preview, warn: log });
+  log(`✔ документы об образовании: ${Object.keys(certificates).length} из ${content.certificates.length}${preview ? ' (без PDF)' : ', PDF — по кнопке «Открыть PDF»'}`);
+
+  // preload: OpenGost Type B (основной шрифт надписей, концепт v3.1 §3); Commissioner и Type A — по CSS
+  const fonts = (entry.assets ?? []).filter((a) => /OpenGostTypeB-Regular.*\.ttf$/.test(basename(a)));
   const assets: RenderContext['assets'] = {
     scripts: [config.base + entry.file],
     styles: (entry.css ?? []).map((c) => config.base + c),
-    preload: fonts.map((f) => ({ href: config.base + f, as: 'font' as const, type: 'font/woff2' })),
+    preload: fonts.map((f) => ({ href: config.base + f, as: 'font' as const, type: 'font/ttf' })),
     poster,
     stills,
     exhibits,
+    certificates,
   };
   const ctx: RenderContext = { content, config, assets, lang: 'ru', route: 'home', preview };
 

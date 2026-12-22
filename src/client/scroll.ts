@@ -44,7 +44,11 @@ export function initScroll(reduced: boolean): ScrollApi {
     gsap.ticker.add((time) => lenis!.raf(time * 1000));
   }
 
-  const headerOffset = () => -((document.querySelector('[data-header]') as HTMLElement | null)?.offsetHeight ?? 0);
+  // v3.1: отступ от верха — scroll-padding-top (шапка; на телефоне ещё полоса окна «Вид А»)
+  const headerOffset = () => {
+    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+    return -(Number.isFinite(pad) ? pad : ((document.querySelector('[data-header]') as HTMLElement | null)?.offsetHeight ?? 0));
+  };
 
   const scrollTo = (target: HTMLElement | number, { immediate = false } = {}) => {
     if (lenis) {
