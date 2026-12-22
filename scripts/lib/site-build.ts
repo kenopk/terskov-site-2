@@ -257,10 +257,10 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
     write(join(outDir, 'robots.txt'), renderRobots(config));
     write(join(outDir, '.nojekyll'), '');
     log('✔ HTML: ru/en × главная, проекты, авторы + корень, 404, sitemap, robots');
-    // PDF-резюме в стиле сайта (R39): scripts/resume/resume.ts. Портрет владельца берётся готовым
+    // PDF-резюме в стиле листа v3.1: scripts/resume/resume.ts. Портрет владельца берётся готовым
     // (assets/images/owner/portrait.png) и попадает ТОЛЬКО в PDF — в dist/assets его нет.
     for (const lang of LANGS) await renderStyledResume({ root, lang, outFile: join(outDir, `resume-${lang}.pdf`), siteUrl: config.siteUrl });
-    log('✔ PDF: resume-ru.pdf, resume-en.pdf (стиль сайта)');
+    log('✔ PDF: resume-ru.pdf, resume-en.pdf (лист v3.1)');
   }
 
   // Вес до загрузки модели (ТЗ ≤ 1,5 МБ): HTML главной + все JS/CSS/шрифты из static/ (включая чанк сцены) + постер
