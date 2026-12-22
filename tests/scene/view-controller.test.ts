@@ -422,3 +422,37 @@ describe('палитра по времени суток и reduced motion', () =
     expect(env.stage.renders.length).toBeGreaterThan(n + 10);
   });
 });
+
+describe('index.mount: выбор режима по окну', () => {
+  it('окно есть и reduced motion — грузится модуль окна (статичные кадры), а не статика без сцены', async () => {
+    const { mount } = await import('../../src/scene/index.ts');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('WebGL2RenderingContext', class {});
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ getExtension: () => null })) as never);
+    const env = makeEnv({ reduced: true });
+    await mount(env.ctx);
+    const s = (globalThis as unknown as { __scene: { status: string; reason: string; details: string; events: Array<{ details: string }> } }).__scene;
+    // в Node настоящий WebGLRenderer не создаётся — но до него дошло именно окно «Вид А»
+    expect(s.events.some((e) => /окно «Вид А»/.test(e.details))).toBe(true);
+    expect(env.log.events).not.toContain('reduced_motion');
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('innerWidth', VW);
+    vi.stubGlobal('innerHeight', VH);
+    vi.stubGlobal('fetch', async (u: string) => (String(u).includes('drone.glb') ? new Response(glb) : new Response(projectText)));
+  });
+
+  it('окна нет — прежний путь (статика при reduced motion)', async () => {
+    const { mount } = await import('../../src/scene/index.ts');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('WebGL2RenderingContext', class {});
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ getExtension: () => null })) as never);
+    const env = makeEnv({ reduced: true });
+    env.view.remove();
+    delete (env.ctx.layout as { view?: unknown }).view;
+    await mount(env.ctx);
+    expect(env.log.events).toContain('reduced_motion');
+    expect(env.log.states).toEqual(['failed']);
+    vi.restoreAllMocks();
+  });
+});
