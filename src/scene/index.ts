@@ -12,14 +12,24 @@ import type { SceneApi, SceneContext } from '../client/scene-contract.ts';
 import { decideMode, type MotionOverride, type SceneMode } from './core/mode.ts';
 import { findViewElement } from './view-controller-find.ts';
 import { probeWebGL2, resolveKeepAlive, StatusBoard } from './status.ts';
+import { startFrames, type ViewFrames } from './view-frames.ts';
 
 let board: StatusBoard | null = null;
+/** Запасные кадры окна «Вид А» (В1): подложка под холстом, пока сцена грузится, и фолбэк после отказа. */
+let frames: ViewFrames | null = null;
+
+function framesOn(ctx: SceneContext, view: HTMLElement, fallback: boolean): void {
+  frames?.destroy();
+  frames = startFrames(ctx, view, { fallback, reduced: Boolean(ctx.motion.reduced) });
+}
 
 export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
   // повторный mount (страница перезапускает сцену после «Включить анимацию») — та же доска состояния
   const prev = board ? { status: board.s.status, reason: board.s.reason } : null;
   board ??= new StatusBoard();
   const status = board;
+  frames?.destroy();
+  frames = null;
   try {
     // Ф1: повторный запуск после авто-статики по низкому fps — до конца сеанса без авто-статики
     let store: Storage | null = null;
@@ -52,6 +62,7 @@ export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
     const framesOnly = decision.mode === 'static' && (decision.reason === 'reduced-motion' || decision.reason === 'user-off');
     if (view && (decision.mode === 'full' || framesOnly)) {
       status.set('starting', decision.reason, `окно «Вид А»: ${decision.details}`);
+      framesOn(ctx, view, false);
       let vmod: typeof import('./view-controller.ts');
       try {
         vmod = await import('./view-controller.ts');
@@ -60,11 +71,20 @@ export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
         ctx.report.event('webgl_fail');
         ctx.report.state('failed');
         for (const it of ctx.showcase?.items ?? []) ctx.report.exhibit?.(it.slug, 'failed');
+        framesOn(ctx, view, true);
         return;
       }
-      return await vmod.mountView(ctx, view, { status, quality: decision.quality, profile: decision.profile, keepAlive, frames: framesOnly });
+      const api = await vmod.mountView(ctx, view, {
+        status, quality: decision.quality, profile: decision.profile, keepAlive, frames: framesOnly,
+        onFirstFrame: () => frames?.retire(),
+        onFail: () => framesOn(ctx, view, true),
+      });
+      if (!api) framesOn(ctx, view, true);
+      return api;
     }
     if (decision.mode === 'static') {
+      // без WebGL / ?scene=static: в окне «Вид А» — запасные кадры по ступеням высоты и палитре листа
+      if (view) framesOn(ctx, view, true);
       status.set('static', decision.reason, decision.details);
       ctx.report.event(decision.reason === 'reduced-motion' || decision.reason === 'user-off' ? 'reduced_motion' : 'webgl_fail');
       ctx.report.state('failed');

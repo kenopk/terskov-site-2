@@ -82,6 +82,10 @@ export interface ViewDeps {
   frames?: boolean;
   /** тесты и отладка: сам контроллер (lastFrame) */
   onController?: (c: ViewController) => void;
+  /** первый кадр холста показан (подложка запасных кадров может уходить) */
+  onFirstFrame?: () => void;
+  /** сцена отказала после запуска (низкий fps, контекст, исключение) — включить запасные кадры */
+  onFail?: (reason: string) => void;
 }
 
 interface ProjectRef {
@@ -484,6 +488,7 @@ export class ViewController {
     for (const it of this.projects) this.ctx.report.exhibit?.(it.slug, 'failed');
     this.destroy();
     document.documentElement.classList.remove('scene-ready');
+    this.deps.onFail?.(reason);
   }
 
   private destroy(): void {
@@ -700,6 +705,7 @@ export class ViewController {
       this.firstFrameAt = time;
       this.stage.canvas.style.opacity = '1';
       this.view.dataset.sceneState = 'live';
+      this.deps.onFirstFrame?.();
     } else if (!this.firstFrameReported && !Number.isNaN(this.firstFrameAt) && time - this.firstFrameAt > 0.4) {
       this.firstFrameReported = true;
       this.ctx.report.firstFrame();
