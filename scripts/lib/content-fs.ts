@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Content, DRONE_FILE, SITE_FILE, assembleContent } from '../../src/content/content.ts';
+import { CERTIFICATES_FILE, type Content, DRONE_FILE, SITE_FILE, assembleContent } from '../../src/content/content.ts';
 import type { ProjectEntry } from '../../src/content/projects.ts';
 import { isIgnoredDir } from '../../src/content/projects.ts';
 
@@ -40,5 +40,6 @@ export function readContent(root: string): Content {
     if (data !== undefined) projects.push({ file: rel, data });
   }
 
-  return assembleContent({ site, drone, projects, readErrors: errors });
+  const certificates = existsSync(join(root, CERTIFICATES_FILE)) ? readJson(root, CERTIFICATES_FILE, errors) : undefined;
+  return assembleContent({ site, drone, projects, certificates, readErrors: errors });
 }

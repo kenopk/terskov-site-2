@@ -1,0 +1,410 @@
+[
+  {
+    "slug": "diploma-spo-petrovsky-college-2026",
+    "kind": {
+      "ru": "Диплом о среднем профессиональном образовании с отличием",
+      "en": "Diploma of Secondary Vocational Education with Honours"
+    },
+    "title": {
+      "ru": "09.02.01 Компьютерные системы и комплексы",
+      "en": "09.02.01 Computer Systems and Complexes"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2026-07-03",
+    "hours": null,
+    "pages": 1,
+    "group": "college",
+    "order": 1,
+    "qualification": {
+      "ru": "техник по компьютерным системам",
+      "en": "computer systems technician"
+    },
+    "period": null,
+    "note": "Решение ГЭК от 19.06.2026",
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер, QR-код",
+    "sortBy": "2026-07-03"
+  },
+  {
+    "slug": "dpo-javascript-basics-2023",
+    "kind": {
+      "ru": "Удостоверение о повышении квалификации",
+      "en": "Certificate of Advanced Professional Training"
+    },
+    "title": {
+      "ru": "Основы программирования JavaScript",
+      "en": "Fundamentals of JavaScript Programming"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2026-07-03",
+    "hours": 110,
+    "pages": 1,
+    "group": "courses",
+    "order": 2,
+    "period": {
+      "from": "2023-09-01",
+      "to": "2023-12-29"
+    },
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2023-12-29"
+  },
+  {
+    "slug": "dpo-arduino-microcontrollers-2024",
+    "kind": {
+      "ru": "Удостоверение о повышении квалификации",
+      "en": "Certificate of Advanced Professional Training"
+    },
+    "title": {
+      "ru": "Программирование микроконтроллеров Arduino",
+      "en": "Arduino Microcontroller Programming"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2026-07-03",
+    "hours": 110,
+    "pages": 1,
+    "group": "courses",
+    "order": 3,
+    "period": {
+      "from": "2024-01-15",
+      "to": "2024-06-28"
+    },
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2024-06-28"
+  },
+  {
+    "slug": "dpo-robot-platforms-programming-2024",
+    "kind": {
+      "ru": "Удостоверение о повышении квалификации",
+      "en": "Certificate of Advanced Professional Training"
+    },
+    "title": {
+      "ru": "Программирование робоплатформ",
+      "en": "Robot Platform Programming"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2026-07-03",
+    "hours": 110,
+    "pages": 1,
+    "group": "courses",
+    "order": 4,
+    "period": {
+      "from": "2024-09-02",
+      "to": "2024-12-28"
+    },
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2024-12-28"
+  },
+  {
+    "slug": "dpo-fusion-360-digital-devices-2025",
+    "kind": {
+      "ru": "Удостоверение о повышении квалификации",
+      "en": "Certificate of Advanced Professional Training"
+    },
+    "title": {
+      "ru": "Моделирование цифровых устройств в среде разработки Autodesk Fusion 360",
+      "en": "Digital Device Modelling in Autodesk Fusion 360"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2026-07-03",
+    "hours": 110,
+    "pages": 1,
+    "group": "courses",
+    "order": 5,
+    "period": {
+      "from": "2025-01-13",
+      "to": "2025-06-30"
+    },
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2025-06-30"
+  },
+  {
+    "slug": "po-rea-assembler-grade3-copp-2025",
+    "kind": {
+      "ru": "Свидетельство о профессии рабочего, должности служащего",
+      "en": "Certificate of Worker Occupation"
+    },
+    "title": {
+      "ru": "Монтажник радиоэлектронной аппаратуры и приборов",
+      "en": "Radio-Electronic Equipment and Instrument Assembler"
+    },
+    "org": {
+      "ru": "ГБУ ДПО «Центр опережающей профессиональной подготовки Санкт-Петербурга»",
+      "en": "GBU DPO “Tsentr operezhayushchey professionalnoy podgotovki Sankt-Peterburga”"
+    },
+    "date": "2025-11-13",
+    "hours": 144,
+    "pages": 1,
+    "group": "courses",
+    "order": 6,
+    "qualification": {
+      "ru": "Монтажник радиоэлектронной аппаратуры и приборов 3 разряда",
+      "en": "Radio-Electronic Equipment and Instrument Assembler, grade 3"
+    },
+    "period": {
+      "from": "2025-09-23",
+      "to": "2025-11-11"
+    },
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2025-11-11"
+  },
+  {
+    "slug": "po-rea-assembler-grade3-copp-2025-supplement",
+    "kind": {
+      "ru": "Приложение к свидетельству о профессии рабочего, должности служащего",
+      "en": "Supplement to the Certificate of Worker Occupation"
+    },
+    "title": {
+      "ru": "Монтажник радиоэлектронной аппаратуры и приборов — перечень разделов и оценок",
+      "en": "Radio-Electronic Equipment and Instrument Assembler — modules and grades"
+    },
+    "org": {
+      "ru": "ГБУ ДПО «Центр опережающей профессиональной подготовки Санкт-Петербурга»",
+      "en": "GBU DPO “Tsentr operezhayushchey professionalnoy podgotovki Sankt-Peterburga”"
+    },
+    "date": "2025-11-13",
+    "hours": 144,
+    "pages": 1,
+    "group": "courses",
+    "order": 7,
+    "appendixOf": "po-rea-assembler-grade3-copp-2025",
+    "qualification": {
+      "ru": "Монтажник радиоэлектронной аппаратуры и приборов 3 разряда",
+      "en": "Radio-Electronic Equipment and Instrument Assembler, grade 3"
+    },
+    "period": null,
+    "note": "Итоговая аттестация (квалификационный экзамен) — 5 (отлично)",
+    "orientation": "portrait",
+    "pdfRotatedInPreview": false,
+    "pdfShows": "рег. номер, номер бланка приложения, ДАТА РОЖДЕНИЯ",
+    "sortBy": "2025-11-13"
+  },
+  {
+    "slug": "po-equipment-adjuster-grade2-2025",
+    "kind": {
+      "ru": "Свидетельство о профессии рабочего, должности служащего",
+      "en": "Certificate of Worker Occupation"
+    },
+    "title": {
+      "ru": "14995 Наладчик технологического оборудования",
+      "en": "14995 Process Equipment Adjuster"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2025-12-26",
+    "hours": null,
+    "pages": 1,
+    "group": "college",
+    "order": 8,
+    "qualification": {
+      "ru": "Наладчик технологического оборудования 2-го квалификационного разряда",
+      "en": "Process Equipment Adjuster, qualification grade 2"
+    },
+    "period": null,
+    "hoursNote": {
+      "ru": "427 ч теоретического обучения + практика 7 недель (по приложению)",
+      "en": "427 h of theory + 7 weeks of practice (per supplement)"
+    },
+    "note": "Решение аттестационной комиссии от 16.12.2025",
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2025-12-26"
+  },
+  {
+    "slug": "po-equipment-adjuster-grade2-2025-supplement",
+    "kind": {
+      "ru": "Приложение к свидетельству о профессии рабочего, должности служащего",
+      "en": "Supplement to the Certificate of Worker Occupation"
+    },
+    "title": {
+      "ru": "14995 Наладчик технологического оборудования — перечень предметов и оценок",
+      "en": "14995 Process Equipment Adjuster — subjects and grades"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2025-12-26",
+    "hours": null,
+    "pages": 1,
+    "group": "college",
+    "order": 9,
+    "appendixOf": "po-equipment-adjuster-grade2-2025",
+    "qualification": {
+      "ru": "Наладчик технологического оборудования 2-го квалификационного разряда",
+      "en": "Process Equipment Adjuster, qualification grade 2"
+    },
+    "period": null,
+    "hoursNote": {
+      "ru": "427 ч теоретического обучения (в т.ч. 282 аудиторных) + практика 7 недель",
+      "en": "427 h of theory (282 classroom) + 7 weeks of practice"
+    },
+    "note": "Квалификационный экзамен — отлично",
+    "orientation": "portrait",
+    "pdfRotatedInPreview": false,
+    "pdfShows": "номер бланка+рег. номер, ДАТА РОЖДЕНИЯ, сведения о предыдущем документе об образовании",
+    "sortBy": "2025-12-26"
+  },
+  {
+    "slug": "dop-career-path-technology-2025",
+    "kind": {
+      "ru": "Сертификат (дополнительная общеобразовательная программа)",
+      "en": "Certificate (supplementary general education programme)"
+    },
+    "title": {
+      "ru": "Технология построения индивидуальной траектории профессиональной карьеры",
+      "en": "Building an Individual Professional Career Path"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2025-12-26",
+    "hours": 110,
+    "pages": 1,
+    "group": "courses",
+    "order": 10,
+    "period": {
+      "from": "2025-09-01",
+      "to": "2025-12-26"
+    },
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2025-12-26"
+  },
+  {
+    "slug": "dop-it-presentation-techniques-2026",
+    "kind": {
+      "ru": "Сертификат (дополнительная общеобразовательная программа)",
+      "en": "Certificate (supplementary general education programme)"
+    },
+    "title": {
+      "ru": "Техника презентации с использованием информационных технологий",
+      "en": "Presentation Techniques Using Information Technology"
+    },
+    "org": {
+      "ru": "СПб ГБПОУ «Петровский колледж»",
+      "en": "Petrovsky College (SPb GBPOU “Petrovsky kolledzh”)"
+    },
+    "date": "2026-06-30",
+    "hours": 110,
+    "pages": 1,
+    "group": "courses",
+    "order": 11,
+    "period": {
+      "from": "2026-01-12",
+      "to": "2026-06-30"
+    },
+    "orientation": "landscape",
+    "pdfRotatedInPreview": true,
+    "pdfShows": "номер бланка, рег. номер",
+    "sortBy": "2026-06-30"
+  },
+  {
+    "slug": "expert-professionaly-space-systems-2026",
+    "kind": {
+      "ru": "Сертификат эксперта",
+      "en": "Expert Certificate"
+    },
+    "title": {
+      "ru": "Региональный этап Чемпионата по профессиональному мастерству «Профессионалы», компетенция «Инженерия космических систем»",
+      "en": "“Professionals” Vocational Skills Championship, regional stage — skill “Space Systems Engineering”"
+    },
+    "org": {
+      "ru": "Комитет по образованию Санкт-Петербурга (Чемпионат «Профессионалы»)",
+      "en": "Committee on Education of Saint Petersburg (“Professionaly” Championship)"
+    },
+    "date": "2026",
+    "hours": null,
+    "pages": 1,
+    "group": "other",
+    "order": 12,
+    "period": null,
+    "note": "На документе только «Санкт-Петербург, 2026 г.»; точной даты нет",
+    "orientation": "portrait",
+    "pdfRotatedInPreview": false,
+    "pdfShows": "номеров нет (подпись, печать)",
+    "sortBy": "2026"
+  },
+  {
+    "slug": "expert-hitech-aircraft-avionics",
+    "kind": {
+      "ru": "Сертификат эксперта",
+      "en": "Expert Certificate"
+    },
+    "title": {
+      "ru": "Региональный этап Чемпионата высоких технологий, компетенция «Производство и обслуживание бортового технического радиоэлектронного комплекса летательного аппарата» (зачёт: основной)",
+      "en": "High Technology Championship, regional stage — skill “Manufacturing and Maintenance of Aircraft On-board Radio-Electronic Systems” (main track)"
+    },
+    "org": {
+      "ru": "Комитет по образованию [УТОЧНИТЬ: город на документе не написан, есть герб Санкт-Петербурга]",
+      "en": "Committee on Education [TO CONFIRM]"
+    },
+    "date": null,
+    "hours": null,
+    "pages": 1,
+    "group": "other",
+    "order": 13,
+    "period": null,
+    "note": "[УТОЧНИТЬ] дата/год на документе отсутствуют",
+    "orientation": "portrait",
+    "pdfRotatedInPreview": false,
+    "pdfShows": "номеров нет (подпись, печать)",
+    "sortBy": null
+  },
+  {
+    "slug": "etudrive-robotics-festival-leti",
+    "kind": {
+      "ru": "Сертификат участника",
+      "en": "Certificate of Participation"
+    },
+    "title": {
+      "ru": "Робототехнический фестиваль «ETUDRIVE»",
+      "en": "ETUDRIVE Robotics Festival"
+    },
+    "org": {
+      "ru": "СПбГЭТУ «ЛЭТИ» (при поддержке Росмолодёжь.Гранты)",
+      "en": "SPbGETU “LETI” (supported by Rosmolodezh.Granty)"
+    },
+    "date": null,
+    "hours": null,
+    "pages": 1,
+    "group": "other",
+    "order": 14,
+    "period": null,
+    "note": "[УТОЧНИТЬ] дата/год на документе отсутствуют",
+    "orientation": "portrait",
+    "pdfRotatedInPreview": false,
+    "pdfShows": "номеров нет (подпись, печать)",
+    "sortBy": null
+  }
+]
