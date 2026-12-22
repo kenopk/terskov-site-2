@@ -23,6 +23,7 @@ export function validSite(over: Record<string, unknown> = {}) {
   return {
     name: L('Имя', 'Name'),
     role: L('Роль', 'Role'),
+    born: { date: '2006-09-04', label: L('04.09.2006', '4 September 2006') },
     meta: {
       home: { title: L('Главная', 'Home'), description: L('о', 'a') },
       projects: { title: L('Проекты', 'Projects'), description: L('о', 'a') },

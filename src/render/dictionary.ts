@@ -21,6 +21,7 @@ export function buildDictionaries({ site, drone, projects }: Content): Dictionar
 
     put('site.name', site.name);
     put('site.role', site.role);
+    put('site.born', site.born.label);
     for (const [route, m] of Object.entries(site.meta)) {
       put(`meta.${route}.title`, m.title);
       put(`meta.${route}.description`, m.description);

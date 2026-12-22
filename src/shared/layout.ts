@@ -15,6 +15,7 @@ export interface SectionLayout {
 }
 
 export const SECTION_LAYOUT: Record<SectionId, SectionLayout> = {
+  // v3.2: спавн — дрон на площадке по центру, имя и дата рождения слева
   hero: { text: 'left', droneX: 0 },
   fact70: { text: 'left', droneX: 1 },
   projects: { text: 'wide', droneX: 1 },
@@ -26,7 +27,8 @@ export const SECTION_LAYOUT: Record<SectionId, SectionLayout> = {
 };
 
 /** Секции, которые попадают в навигацию шапки (по их заголовкам). */
-export const NAV_SECTIONS = ['projects', 'skills', 'experience', 'education', 'contacts'] as const satisfies readonly SectionId[];
+/** v3.2: сверху вниз, как на экране — контакты наверху, к спавну внизу ведёт прокрутка. */
+export const NAV_SECTIONS = ['contacts', 'projects', 'experience', 'education'] as const satisfies readonly SectionId[];
 
 /**
  * Направление «потока» при входе в секцию: куда летел дрон из предыдущей секции.

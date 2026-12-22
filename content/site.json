@@ -7,6 +7,13 @@
     "ru": "Embedded-разработчик и проектировщик печатных плат",
     "en": "Embedded developer and PCB designer"
   },
+  "born": {
+    "date": "2006-09-04",
+    "label": {
+      "ru": "04.09.2006",
+      "en": "4 September 2006"
+    }
+  },
   "meta": {
     "home": {
       "title": {
@@ -317,8 +324,8 @@
     {
       "id": "experience",
       "title": {
-        "ru": "Опыт",
-        "en": "Experience"
+        "ru": "Работа",
+        "en": "Work"
       },
       "body": [],
       "items": [],
@@ -463,6 +470,15 @@
       "entries": [
         {
           "title": {
+            "ru": "Сосновский центр обучения",
+            "en": "Sosnovsky Training Centre"
+          },
+          "period": null,
+          "items": [],
+          "marker": null
+        },
+        {
+          "title": {
             "ru": "Петровский колледж",
             "en": "Petrovsky College"
           },
@@ -483,8 +499,8 @@
         },
         {
           "title": {
-            "ru": "Дополнительное образование",
-            "en": "Further training"
+            "ru": "Повышение квалификации",
+            "en": "Advanced training"
           },
           "period": null,
           "items": [
@@ -771,6 +787,14 @@
     "creditsFiles": {
       "ru": "Тексты лицензий, которые идут вместе с сайтом:",
       "en": "License texts shipped with this site:"
+    },
+    "bornLabel": {
+      "ru": "Дата рождения",
+      "en": "Date of birth"
+    },
+    "spawnLabel": {
+      "ru": "Точка старта",
+      "en": "Starting point"
     }
   },
   "credits": [

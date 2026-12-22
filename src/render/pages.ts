@@ -23,7 +23,6 @@ import { LANGS, type Lang, type PreloaderEvent, type Section, type SectionId } f
 import { LANG_META, LANG_STORAGE_KEY, otherLang } from '../shared/langs.ts';
 import { detectLang } from '../shared/lang.ts';
 import { NAV_SECTIONS, SECTION_LAYOUT, SHOWCASE_INDEX_OVERLAP_SVH, SHOWCASE_LAYOUT } from '../shared/layout.ts';
-import { SKILLS_BOX, SKILLS_CENTER, SKILLS_ORBITS, type SkillNode, ellipseLength, ellipsePath, layoutSkillNodes } from '../shared/lower-layout.ts';
 import { ROUTES, type Route, routePath } from '../shared/routes.ts';
 import { type Dictionaries, buildDictionaries, translator } from './dictionary.ts';
 import { attrs, esc, jsonForScript } from './html.ts';
@@ -271,7 +270,8 @@ function siteData(c: RenderContext, dict: Dictionaries): string {
     dict,
     drone: c.content.drone,
     background: c.content.site.background,
-    sections: c.content.site.sections.map((s) => s.id),
+    // v3.2: порядок секций в DOM (сверху вниз): контакты … спавн; сцена читает его как маршрут взлёта снизу вверх
+    sections: c.route === 'home' ? [...HOME_ORDER] : c.content.site.sections.map((s) => s.id),
     preloader: c.content.site.preloader.lines,
     projectsCount: c.content.projects.length,
     showcase: c.route === 'home'
@@ -490,30 +490,32 @@ function heroSection(c: RenderContext, t: T): string {
   return `<section id="hero" class="section hero" aria-labelledby="hero-title" data-section="hero" data-text="left">
 <div class="hero__head" data-hero-name>
 <div class="hero__haze" aria-hidden="true"></div>
+${tx(t, 'ui.spawnLabel', 'p', { class: 'hero__spawn caption' })}
 <h1${attrs({ id: 'hero-title', class: 'hero__name', 'data-i18n': 'site.name' })}>${esc(t('site.name'))}</h1>
+<p class="hero__born caption">${tx(t, 'ui.bornLabel')}: <time${attrs({ datetime: c.content.site.born.date, 'data-i18n': 'site.born' })}>${esc(t('site.born'))}</time></p>
 ${tx(t, 'site.role', 'p', { class: 'hero__role', 'data-flow': 'words' })}
 </div>
 ${plate('left', paras(c, t, 'hero', 'hero__lead'), 'hero__plate')}
 <figure${attrs({ class: 'drone', 'aria-label': t('ui.droneFigure'), 'data-i18n-attr': 'aria-label:ui.droneFigure', 'data-drone-figure': true })}>
 <div class="drone__slot" data-drone-slot>${still}</div>
+<span class="drone__pad" aria-hidden="true"></span>
 <figcaption class="drone__caption" data-drone-caption>
 ${drone.temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'drone__temp tag', 'data-drone-temp': true }) : ''}
 <button type="button" class="drone__closeup" data-closeup hidden aria-pressed="false">${tx(t, 'ui.closeUp', 'span', { 'data-closeup-label': true })}</button>
 </figcaption>
 <dl${attrs({ class: 'callouts', 'aria-label': t('ui.calloutsHeading'), 'data-i18n-attr': 'aria-label:ui.calloutsHeading', 'data-scene-callouts': true })}>${callouts}</dl>
 </figure>
+<div class="ground" aria-hidden="true"></div>
 </section>`;
 }
 
-function fact70Section(c: RenderContext, t: T): string {
+/** v3.2: «≈70 % российских компонентов» — вводная строка ступени «Пет-проекты» (не отдельная секция). */
+function factIntro(c: RenderContext, t: T): string {
   const s = sectionOf(c, 'fact70');
   const anchors = s.anchors.length
-    ? `<p class="fact__anchors">${s.anchors.map((a, i) => `<a${attrs({ class: 'fact__anchor', href: `#project-${a.project}`, 'aria-label': t(`section.fact70.anchors.${i}.aria`), 'data-i18n-attr': `aria-label:section.fact70.anchors.${i}.aria` })}>${tx(t, `section.fact70.anchors.${i}.label`)} ${arrow('down')}</a>`).join('')}</p>`
+    ? ` ${s.anchors.map((a, i) => `<a${attrs({ class: 'fact__anchor', href: `#project-${a.project}`, 'aria-label': t(`section.fact70.anchors.${i}.aria`), 'data-i18n-attr': `aria-label:section.fact70.anchors.${i}.aria` })}>${tx(t, `section.fact70.anchors.${i}.label`)}</a>`).join(', ')}`
     : '';
-  const body = `${sectionTitle(t, 'fact70', 'statement')}
-${paras(c, t, 'fact70', 'subhead')}
-${anchors}`;
-  return wrapSection('fact70', body);
+  return `<p class="showcase__intro" data-flow="lines">${tx(t, 'section.fact70.title', 'span', { class: 'showcase__intro-fact' })}${s.body.map((_, i) => ` ${tx(t, `section.fact70.body.${i}`, 'span', { class: 'showcase__intro-note' })}`).join('')}${anchors}</p>`;
 }
 
 /**
@@ -522,7 +524,8 @@ ${anchors}`;
  */
 function projectsSection(c: RenderContext, t: T): string {
   const featured = featuredOf(c);
-  const head = `<div class="showcase__head">${plate('left', sectionTitle(t, 'projects'), 'showcase__plate')}</div>`;
+  const head = `<div class="showcase__head">${plate('left', `${sectionTitle(t, 'projects')}
+${factIntro(c, t)}`, 'showcase__plate')}</div>`;
   const exhibits = featured.map((p, i) => exhibit(c, t, p, i)).join('\n');
   const indexTitle = c.preview
     ? tx(t, 'ui.allProjects', 'h3', { id: 'projects-index-title', class: 'showcase__index-title', 'data-flow': 'words' })
@@ -597,99 +600,33 @@ ${list.map((p) => ribbonCard(c, t, p, featured)).join('\n')}
 <div class="ribbon__controls" data-ribbon-controls hidden>
 <button${attrs({ type: 'button', class: 'ribbon__btn', 'data-ribbon-prev': true, 'aria-label': t('ui.ribbonPrev'), 'data-i18n-attr': 'aria-label:ui.ribbonPrev' })}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12H4m6-6-6 6 6 6"/></svg></button>
 <button${attrs({ type: 'button', class: 'ribbon__btn', 'data-ribbon-next': true, 'aria-label': t('ui.ribbonNext'), 'data-i18n-attr': 'aria-label:ui.ribbonNext' })}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
-<span class="ribbon__rail" aria-hidden="true"><span class="ribbon__runner" data-ribbon-runner></span></span>
 </div>
 </div>`;
 }
 
-// ---------- навыки: орбиты вокруг дрона (R41, R45) ----------
+// ---------- v3.2: ступени «Работа» и «Образование» — одна линия снизу вверх ----------
 
-const n1 = (v: number) => Math.round(v * 10) / 10;
-/** Единицы коробки 1440 → cqw (ширина коробки = 100cqw) */
-const cq = (v: number) => `${((v / SKILLS_BOX.w) * 100).toFixed(3)}cqw`;
-
-/** Значения группы чипами: короткие формы копирайтера (chips) или части value (если на обоих языках поровну). */
-function skillChips(c: RenderContext, t: T, g: Section['groups'][number], i: number): string {
-  const k = `section.skills.groups.${i}`;
-  if (g.chips?.length) return g.chips.map((_, j) => tx(t, `${k}.chip.${j}`, 'li', { class: 'chip' })).join('');
-  const parts = splitPair(g.value.ru, g.value.en);
-  return parts
-    ? parts[c.lang].map((_, j) => tx(t, `${k}.part.${j}`, 'li', { class: 'chip' })).join('')
-    : tx(t, `${k}.value`, 'li', { class: 'chip' });
-}
-
-/** SVG прибора: орбиты, пеленги, луч, отвесы и узлы (aria-hidden; координаты коробки 1440×900). */
-function orbitSvg(nodes: SkillNode[]): string {
-  const { x: cx, y: cy } = SKILLS_CENTER;
-  const rings = (['outer', 'inner'] as const).map((o) => {
-    const { rx, ry } = SKILLS_ORBITS[o];
-    const d = ellipsePath(cx, cy, rx, ry);
-    const len = Math.ceil(ellipseLength(rx, ry));
-    // прорисовка пунктира — маской (сплошная копия-маска рисуется stroke-dashoffset, пунктир под ней); без JS маска открыта
-    return `<mask id="orbit-mask-${o}" maskUnits="userSpaceOnUse" x="0" y="0" width="${SKILLS_BOX.w}" height="${SKILLS_BOX.h}"><path class="orbit-ring__mask" d="${d}" stroke="#fff" stroke-width="8" fill="none" stroke-dasharray="${len}" stroke-dashoffset="0" data-len="${len}"/></mask><g class="orbit-ring" data-ring="${o}" mask="url(#orbit-mask-${o})"><path class="orbit-ring__halo" d="${d}"/><path class="orbit-ring__line" d="${d}"/></g>`;
-  }).join('');
-  const { rx, ry } = SKILLS_ORBITS.outer;
-  const ticks: string[] = [];
-  for (let a = 0; a < 360; a += 15) {
-    const major = a % 45 === 0;
-    const r = (a * Math.PI) / 180;
-    const ux = Math.cos(r);
-    const uy = Math.sin(r);
-    const len = major ? 16 : 8;
-    const x0 = cx + rx * ux;
-    const y0 = cy + ry * uy;
-    ticks.push(`<line${attrs({ x1: n1(x0 - (ux * len) / 2), y1: n1(y0 - (uy * len * ry) / rx / 2), x2: n1(x0 + (ux * len) / 2), y2: n1(y0 + (uy * len * ry) / rx / 2), class: major ? 'is-major' : null })}/>`);
-  }
-  // луч: клин 24° в «круговом» пространстве, сжатый по y до эллипса внешней орбиты
-  const R = rx + 30;
-  const w = (12 * Math.PI) / 180;
-  const beam = `<g class="orbit-beam" transform="translate(${cx} ${cy}) scale(1 ${n1((ry / rx) * 1000) / 1000})"><g class="orbit-beam__rot" data-beam><path d="M0 0L${n1(R * Math.cos(-w))} ${n1(R * Math.sin(-w))}A${R} ${R} 0 0 1 ${n1(R * Math.cos(w))} ${n1(R * Math.sin(w))}Z" fill="url(#orbit-beam-grad)"/></g></g>`;
-  const leads = nodes.map((n, i) => `<line class="orbit-lead" data-node="${i}" x1="${n1(n.x)}" y1="${n1(n.y)}" x2="${n1(n.x)}" y2="${n1(n.tagEdgeY)}"/>`).join('');
-  const dots = nodes.map((n, i) => `<g class="orbit-node" data-node="${i}" data-orbit="${n.orbit}" data-angle="${n.angleDeg}" transform="translate(${n1(n.x)} ${n1(n.y)})"><circle class="orbit-node__pulse" r="16"/><circle class="orbit-node__pulse orbit-node__pulse--2" r="27"/><circle class="orbit-node__halo" r="7.5"/><circle class="orbit-node__ring" r="5.5"/><circle class="orbit-node__core" r="4"/>${n.orbit === 'outer' ? '<circle class="orbit-node__mid" r="1.6"/>' : ''}</g>`).join('');
-  return `<svg class="skills-orbit__rings" viewBox="0 0 ${SKILLS_BOX.w} ${SKILLS_BOX.h}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
-<defs><linearGradient id="orbit-beam-grad" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#ff4f00" stop-opacity="0"/><stop offset="0.55" stop-color="#ff4f00" stop-opacity="0.08"/><stop offset="1" stop-color="#ff4f00" stop-opacity="0.22"/></linearGradient></defs>
-${rings}<g class="orbit-ticks">${ticks.join('')}</g>${beam}<g class="orbit-leads">${leads}</g><g class="orbit-nodes">${dots}</g>
-</svg>`;
-}
-
-function skillsSection(c: RenderContext, t: T): string {
+/** Навыки компактно внутри ступени «Работа»: «подпись — чипы», формулировки из site.json (skills). */
+function skillsInline(c: RenderContext, t: T): string {
   const s = sectionOf(c, 'skills');
-  const nodes = layoutSkillNodes(s.groups);
-  const tags = nodes.map((n, i) => {
-    const g = s.groups[n.group]!;
-    const pos = n.tag === 'up'
-      ? `--tx:${cq(n.tagX)};--tw:${cq(n.tagW)};--tb:${cq(SKILLS_BOX.h - n.tagEdgeY)}`
-      : `--tx:${cq(n.tagX)};--tw:${cq(n.tagW)};--tt:${cq(n.tagEdgeY)}`;
-    return `<div${attrs({ class: `orbit-tag orbit-tag--${n.tag}`, 'data-orbit': n.orbit, 'data-node': String(i), 'data-flow': 'item', style: pos })}><span class="hud-corners" aria-hidden="true"></span>${tx(t, `section.skills.groups.${n.group}.label`, 'dt', { class: 'caption orbit-tag__label' })}<dd><ul class="chips">${skillChips(c, t, g, n.group)}</ul></dd></div>`;
-  });
-  // в DOM: внутренняя орбита, затем внешняя (порядок чтения); подписи орбит — заголовками колонок списка
-  const inner = nodes.map((n, i) => (n.orbit === 'inner' ? tags[i] : '')).join('');
-  const outer = nodes.map((n, i) => (n.orbit === 'outer' ? tags[i] : '')).join('');
-  const olabel = (o: 'inner' | 'outer') => (s.orbitLabel ? tx(t, `section.skills.orbit.${o}`, 'p', { class: `orbit-col__label orbit-col__label--${o}`, 'aria-hidden': 'true' }) : '');
-  const still = c.assets.stills
-    ? `<img${attrs({ class: 'skills-orbit__still', src: c.assets.stills.hero.src, width: c.assets.stills.hero.width, height: c.assets.stills.hero.height, alt: '', loading: 'lazy', decoding: 'async' })}>`
-    : '';
-  return `<section${attrs({ id: 'skills', class: 'section skills-orbit', 'aria-labelledby': 'skills-title', 'data-section': 'skills', 'data-text': SECTION_LAYOUT.skills.text })}>
-<div class="skills-orbit__frame">
-<div class="skills-orbit__head">${plate('left', sectionTitle(t, 'skills'), 'skills-orbit__plate')}</div>
-<div class="skills-orbit__stage" data-skills-stage>
-<div class="skills-orbit__instrument" aria-hidden="true">${orbitSvg(nodes)}${still}<i class="skills-orbit__drone" data-drone-station="skills"></i></div>
-<div class="skills-orbit__groups" data-plate="skills"><div class="skills-orbit__bg" aria-hidden="true"></div><div class="orbit-col orbit-col--inner">${olabel('inner')}<dl class="orbit-col__list">${inner}</dl></div><div class="orbit-col orbit-col--outer">${olabel('outer')}<dl class="orbit-col__list">${outer}</dl></div></div>
-</div>
-</div>
-</section>`;
+  const rows = s.groups.map((g, i) => `<div class="skills-inline__row">${tx(t, `section.skills.groups.${i}.label`, 'dt', { class: 'caption' })}<dd><ul class="chips">${skillChips(c, t, g, i)}</ul></dd></div>`).join('');
+  return `<div class="skills-inline" role="group" aria-labelledby="skills-title" data-flow="item">
+${tx(t, 'section.skills.title', 'h3', { id: 'skills-title', class: 'skills-inline__title' })}
+<dl class="skills-inline__list">${rows}</dl>
+</div>`;
 }
 
-// ---------- опыт и образование: маршрут полёта (R41) ----------
-
-/** Колонки карточек по порядку вех (сетка 12): техник 5–8, заведующий 8–12, колледж 9–12, ДПО 6–10. */
-const ROUTE_COLS: Array<[number, number]> = [[5, 9], [8, 13], [9, 13], [6, 11]];
+function skillChips(c: RenderContext, t: T, g: Section['groups'][number], i: number): string {
+  const chips = g.chips ?? splitPair(g.value.ru, g.value.en)?.[c.lang] ?? null;
+  if (!chips) return tx(t, `section.skills.groups.${i}.value`, 'li', { class: 'chip' });
+  const key = g.chips ? 'chip' : 'part';
+  return chips.map((_, j) => tx(t, `section.skills.groups.${i}.${key}.${j}`, 'li', { class: 'chip' })).join('');
+}
 
 interface Waypoint { id: 'experience' | 'education'; i: number; e: Section['entries'][number] }
 
-function waypointHtml(c: RenderContext, t: T, w: Waypoint, k: number, branch: boolean): string {
+function waypointHtml(t: T, w: Waypoint): string {
   const key = `section.${w.id}.entries.${w.i}`;
-  const [c0, c1] = ROUTE_COLS[k % ROUTE_COLS.length]!;
   const e = w.e;
   const date = e.marker ? tx(t, `${key}.marker`, 'span', { class: 'waypoint__date', 'aria-hidden': 'true' }) : '';
   const now = e.current
@@ -710,8 +647,8 @@ function waypointHtml(c: RenderContext, t: T, w: Waypoint, k: number, branch: bo
   } else {
     body = e.items.length ? `<ul class="lines">${e.items.map((_, j) => tx(t, `${key}.items.${j}`, 'li', { class: 'lines__item' })).join('')}</ul>` : '';
   }
-  return `<li${attrs({ class: 'waypoint', 'data-waypoint': String(k), 'data-now': e.current ? '' : null, 'data-branch': branch ? '' : null, 'data-hollow': e.marker ? null : '', style: `--c0:${c0};--c1:${c1}` })}>
-<span class="waypoint__pin" aria-hidden="true"><span class="waypoint__tick"></span><span class="waypoint__mark"></span>${date}</span>
+  return `<li${attrs({ class: 'waypoint', 'data-now': e.current ? '' : null, 'data-hollow': e.marker ? null : '' })}>
+<span class="waypoint__pin" aria-hidden="true"><span class="waypoint__mark"></span>${date}</span>
 <article${attrs({ class: 'waypoint__card', 'aria-labelledby': titleId, 'data-plate': 'route', 'data-flow': 'item' })}>
 <div class="waypoint__bg" aria-hidden="true"></div>
 ${tx(t, `${key}.title`, 'h3', { id: titleId, class: 'waypoint__title' })}
@@ -722,38 +659,21 @@ ${body}
 }
 
 /**
- * Опыт и образование одним маршрутом: обёртка .route-band (якоря #experience / #education на месте),
- * вехи по хронологии (опыт в site.json — новое сверху, здесь переворачиваем). Линию, самолётик и вспышки
- * строит клиент (src/client/route.ts) по центрам .waypoint__mark; без JS — вехи и карточки, линия CSS.
+ * Ступень маршрута (v3.2): одна сплошная линия без ответвлений. В DOM — сверху вниз (новое выше),
+ * на экране читается снизу вверх: начало пути внизу, стрелка линии — вверх, к следующей ступени.
+ * Опыт в site.json — новое сверху (как есть), образование — по хронологии (переворачиваем).
  */
-function routeBand(c: RenderContext, t: T, ids: Array<'experience' | 'education'>): string {
-  const wpsOf = (id: 'experience' | 'education'): Waypoint[] => {
-    const list = sectionOf(c, id).entries.map((e, i) => ({ id, i, e }));
-    return id === 'experience' ? list.reverse() : list;
-  };
-  const hasDated = ids.some((id) => wpsOf(id).some((w) => w.e.marker));
-  let k = 0;
-  const list = (id: 'experience' | 'education') => {
-    const aria = id === 'experience' ? 'ui.routeExperienceAria' : 'ui.routeEducationAria';
-    return `<ol${attrs({ class: 'route__list', 'aria-label': t(aria), 'data-i18n-attr': `aria-label:${aria}` })}>${wpsOf(id).map((w) => waypointHtml(c, t, w, k++, hasDated && !w.e.marker)).join('\n')}</ol>`;
-  };
-  const head = (id: 'experience' | 'education') => {
-    const org = id === 'experience' && sectionOf(c, id).org ? `\n${tx(t, 'section.experience.org', 'p', { class: 'subhead', 'data-flow': 'lines' })}` : '';
-    return `${sectionTitle(t, id)}${org}`;
-  };
-  const sec = (id: 'experience' | 'education') => {
-    const side = SECTION_LAYOUT[id].text;
-    return `<section${attrs({ id, class: `section route-sec route-sec--${id} section--${side}`, 'aria-labelledby': `${id}-title`, 'data-section': id, 'data-text': side })}>
-${plate(side, head(id), 'route-sec__plate')}
-${paras(c, t, id)}
-${list(id)}
+function ladderSection(c: RenderContext, t: T, id: 'experience' | 'education'): string {
+  const list = sectionOf(c, id).entries.map((e, i) => ({ id, i, e }));
+  const wps = id === 'experience' ? list : list.reverse();
+  const side = SECTION_LAYOUT[id].text;
+  const aria = id === 'experience' ? 'ui.routeExperienceAria' : 'ui.routeEducationAria';
+  const org = id === 'experience' && sectionOf(c, id).org ? `\n${tx(t, 'section.experience.org', 'p', { class: 'subhead', 'data-flow': 'lines' })}` : '';
+  const extra = id === 'experience' ? `\n${skillsInline(c, t)}` : '';
+  return `<section${attrs({ id, class: `section step step--${id} section--${side}`, 'aria-labelledby': `${id}-title`, 'data-section': id, 'data-text': side })}>
+${plate(side, `${sectionTitle(t, id)}${org}${extra}`, 'step__plate')}
+<ol${attrs({ class: 'ladder', reversed: true, 'aria-label': t(aria), 'data-i18n-attr': `aria-label:${aria}` })}>${wps.map((w) => waypointHtml(t, w)).join('\n')}</ol>
 </section>`;
-  };
-  return `<div class="route-band" data-route-band>
-<svg class="route" aria-hidden="true" focusable="false" data-route-svg></svg>
-<span class="route__plane" aria-hidden="true" data-route-plane><svg viewBox="-16 -10 30 20" focusable="false"><path d="M13 0L-6-8.5l3 7.3H-11l-2.6-3.3H-15l1.6 4.5L-15 4.9h1.4l2.6-3.3h8L-6 8.5z"/></svg></span>
-${ids.map(sec).join('\n')}
-</div>`;
 }
 
 // ---------- контакты: каналы связи (R41) ----------
@@ -781,33 +701,23 @@ ${pdf ? `<p class="channel-pdf-row" data-flow="item">${pdf}</p>` : ''}`, 'contac
 </section>`;
 }
 
-function wrapSection(id: SectionId, body: string): string {
-  const side = SECTION_LAYOUT[id].text;
-  return `<section${attrs({ id, class: `section section--${side}`, 'aria-labelledby': `${id}-title`, 'data-section': id, 'data-text': side })}>
-${plate(side, body)}
-</section>`;
-}
+/**
+ * Главная v3.2 «взлёт снизу вверх»: на экране сверху вниз — контакты, пет-проекты, работа, образование,
+ * спавн (рождение, имя). Порядок DOM совпадает с экранным (Tab и диктор идут так же, как глаз);
+ * страница открывается внизу, у спавна, прокрутка «вниз» поднимает (src/client/climb.ts).
+ */
+export const HOME_ORDER = ['contacts', 'projects', 'experience', 'education', 'hero'] as const satisfies readonly SectionId[];
 
-const SECTION_RENDER: Record<SectionId, (c: RenderContext, t: T) => string> = {
-  hero: heroSection,
-  fact70: fact70Section,
-  projects: projectsSection,
-  skills: skillsSection,
-  experience: (c, t) => routeBand(c, t, ['experience']),
-  education: (c, t) => routeBand(c, t, ['education']),
+const SECTION_RENDER: Record<(typeof HOME_ORDER)[number], (c: RenderContext, t: T) => string> = {
   contacts: contactsSection,
+  projects: projectsSection,
+  experience: (c, t) => ladderSection(c, t, 'experience'),
+  education: (c, t) => ladderSection(c, t, 'education'),
+  hero: heroSection,
 };
 
-/** Главная: секции по порядку site.json; опыт и образование подряд — один маршрут (.route-band). */
 function homeMain(c: RenderContext, t: T) {
-  const ids = c.content.site.sections.map((s) => s.id);
-  const out: string[] = [];
-  for (let i = 0; i < ids.length; i++) {
-    const id = ids[i]!;
-    if (id === 'experience' && ids[i + 1] === 'education') { out.push(routeBand(c, t, ['experience', 'education'])); i++; continue; }
-    out.push(SECTION_RENDER[id](c, t));
-  }
-  return out.join('\n');
+  return HOME_ORDER.map((id) => SECTION_RENDER[id](c, t)).join('\n');
 }
 
 // ---------- проекты и авторы ----------

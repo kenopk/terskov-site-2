@@ -32,6 +32,8 @@ export const UI_KEYS = [
   'channelsAria', 'mailtoHint', 'resumePdfAria',
   // лицензии в составе сайта (заявка исследователя Л2)
   'creditsFiles',
+  // v3.2 «взлёт снизу вверх»: точка старта (спавн) — дата рождения
+  'bornLabel', 'spawnLabel',
 ] as const;
 export type UiKey = (typeof UI_KEYS)[number];
 
@@ -203,6 +205,8 @@ const backgroundSchema = z.discriminatedUnion('mode', [
 export const siteSchema = z.strictObject({
   name: localized,
   role: localized,
+  /** v3.2: дата рождения — точка старта внизу страницы (date — ISO для <time datetime>, label — как показывать) */
+  born: z.strictObject({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), label: localized }),
   meta: z.strictObject({ home: pageMeta, projects: pageMeta, credits: pageMeta }),
   contacts: z.strictObject({
     email: z.strictObject({ value: z.email().nullable(), todo: z.string() }),

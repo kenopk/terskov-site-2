@@ -20,34 +20,18 @@ const ctx = (over: Partial<RenderContext> = {}): RenderContext => ({
   ...over,
 });
 
-describe('навыки: орбиты (R45)', () => {
+describe('навыки: компактно внутри ступени «Работа» (v3.2)', () => {
   const doc = parse(renderPage(ctx()));
-  const sec = doc.getElementById('skills')!;
+  const sec = doc.querySelector('#experience .skills-inline')!;
 
-  it('7 бирок: сначала внутренняя орбита (код), затем внешняя (железо); чипы — короткие формы', () => {
-    const tags = [...sec.querySelectorAll('.orbit-tag')];
-    expect(tags.map((t) => t.querySelector('dt')!.textContent)).toEqual(['Языки', 'Платформы', 'Инструменты', 'Печатные платы', 'Корпуса и 3D', 'Монтаж и пайка', 'Робоплатформы']);
-    expect(tags.map((t) => t.getAttribute('data-orbit'))).toEqual(['inner', 'inner', 'inner', 'outer', 'outer', 'outer', 'outer']);
-    const chips = [...tags[4]!.querySelectorAll('.chip')].map((c) => c.textContent);
+  it('7 групп «подпись — чипы» в порядке site.json; чипы — короткие формы', () => {
+    expect(doc.querySelector('main > #skills')).toBeNull();
+    const rows = [...sec.querySelectorAll('.skills-inline__row')];
+    expect(rows.map((t) => t.querySelector('dt')!.textContent)).toEqual(['Языки', 'Платформы', 'Печатные платы', 'Корпуса и 3D', 'Робоплатформы', 'Монтаж и пайка', 'Инструменты']);
+    const chips = [...rows[3]!.querySelectorAll('.chip')].map((c) => c.textContent);
     expect(chips).toEqual(['КОМПАС-3D', 'другие 3D-среды', '3D-печать корпусов и деталей']);
-    expect(tags[4]!.querySelector('.chip')!.getAttribute('data-i18n')).toBe('section.skills.groups.3.chip.0');
-  });
-
-  it('SVG прибора aria-hidden, узел и отвес на каждую бирку; слот станции дрона (С-ФС27)', () => {
-    const svg = sec.querySelector('svg.skills-orbit__rings')!;
-    expect(svg.getAttribute('aria-hidden')).toBe('true');
-    expect(svg.querySelectorAll('.orbit-node').length).toBe(7);
-    expect(svg.querySelectorAll('.orbit-lead').length).toBe(7);
-    expect(svg.querySelectorAll('.orbit-ring__mask').length).toBe(2);
-    const slot = sec.querySelector('[data-drone-station="skills"]')!;
-    expect(slot.closest('.skills-orbit__stage')).not.toBeNull();
-    expect(sec.querySelector('.skills-orbit__still')?.getAttribute('src')).toBe('/h.webp');
-  });
-
-  it('подписи орбит «Код»/«Железо» мелко, для диктора скрыты', () => {
-    const labels = [...sec.querySelectorAll('.orbit-col__label')];
-    expect(labels.map((l) => l.textContent)).toEqual(['Код', 'Железо']);
-    expect(labels.every((l) => l.getAttribute('aria-hidden') === 'true')).toBe(true);
+    expect(rows[3]!.querySelector('.chip')!.getAttribute('data-i18n')).toBe('section.skills.groups.3.chip.0');
+    expect(sec.querySelector('#skills-title')!.textContent).toBe('Навыки');
   });
 
   it('без названий конкретных плат в навыках', () => {
@@ -84,30 +68,26 @@ describe('геометрия орбит', () => {
   });
 });
 
-describe('маршрут опыта и образования', () => {
+describe('ступени «Работа» и «Образование»: одна линия снизу вверх (v3.2)', () => {
   const doc = parse(renderPage(ctx()));
-  const band = doc.querySelector('[data-route-band]')!;
+  const titles = (id: string) => [...doc.querySelectorAll(`#${id} .ladder .waypoint__title`)].map((h) => h.textContent);
 
-  it('одна обёртка с #experience и #education; вехи по хронологии', () => {
-    expect(band.querySelector('#experience')).not.toBeNull();
-    expect(band.querySelector('#education')).not.toBeNull();
-    const titles = [...band.querySelectorAll('.waypoint__title')].map((h) => h.textContent);
-    expect(titles).toEqual(['Техник', 'Заведующий учебной мастерской и преподаватель', 'Петровский колледж', 'Дополнительное образование']);
-    expect([...band.querySelectorAll('.waypoint__date')].map((d) => d.textContent)).toEqual(['январь 2024', 'март 2026', 'лето 2026']);
-    expect([...band.querySelectorAll('.waypoint__date')].every((d) => d.getAttribute('aria-hidden') === 'true')).toBe(true);
+  it('в DOM новое выше (на экране путь идёт снизу вверх), без ответвлений и SVG-маршрута', () => {
+    expect(titles('experience')).toEqual(['Заведующий учебной мастерской и преподаватель', 'Техник']);
+    expect(titles('education')).toEqual(['Повышение квалификации', 'Петровский колледж', 'Сосновский центр обучения']);
+    expect(doc.querySelector('[data-route-band], [data-branch], .route__branch')).toBeNull();
+    expect([...doc.querySelectorAll('.ladder')].every((o) => o.hasAttribute('reversed'))).toBe(true);
+    expect([...doc.querySelectorAll('.waypoint__date')].every((d) => d.getAttribute('aria-hidden') === 'true')).toBe(true);
   });
 
-  it('«сейчас» — на карточке заведующего (текущая роль), ДПО — полая веха-ответвление', () => {
-    const now = band.querySelector('[data-now]')!;
+  it('«сейчас» — на карточке заведующего (текущая роль)', () => {
+    const now = doc.querySelector('#experience [data-now]')!;
     expect(now.querySelector('.waypoint__title')!.textContent).toMatch(/Заведующий/);
     expect(now.querySelector('.waypoint__now')!.textContent).toBe('сейчас');
-    const last = [...band.querySelectorAll('.waypoint')].at(-1)!;
-    expect(last.hasAttribute('data-branch')).toBe(true);
-    expect(last.hasAttribute('data-hollow')).toBe(true);
   });
 
   it('теги заведующего: «Преподаю», «Допкурсы», «Мастерская»; пункты — под «Подробнее»', () => {
-    const now = band.querySelector('[data-now]')!;
+    const now = doc.querySelector('#experience [data-now]')!;
     expect([...now.querySelectorAll('.route__tag-row dt')].map((d) => d.textContent)).toEqual(['Преподаю', 'Допкурсы', 'Мастерская']);
     const btn = now.querySelector('button[data-disclosure]')!;
     expect(btn.hasAttribute('hidden')).toBe(true);
@@ -115,7 +95,7 @@ describe('маршрут опыта и образования', () => {
   });
 
   it('карточки — плашки для обхода дроном (С-ФС31)', () => {
-    expect([...band.querySelectorAll('.waypoint__card')].every((c) => c.hasAttribute('data-plate'))).toBe(true);
+    expect([...doc.querySelectorAll('.waypoint__card')].every((c) => c.hasAttribute('data-plate'))).toBe(true);
   });
 
   it('без «госзакупок» и номеров законов', () => {
@@ -221,7 +201,7 @@ describe('лицензии (Л1–Л6)', () => {
 describe('фикстура: секции без новых полей', () => {
   it('рендерится без орбит-id, маркеров и тегов', () => {
     const doc = parse(renderPage(ctx({ content: sampleContent() })));
-    expect(doc.getElementById('skills')).not.toBeNull();
-    expect(doc.querySelector('[data-route-band] #education')).not.toBeNull();
+    expect(doc.querySelector('#experience .skills-inline')).not.toBeNull();
+    expect(doc.querySelector('#education .ladder')).not.toBeNull();
   });
 });

@@ -435,11 +435,11 @@ export async function renderStyledResume(opts: ResumeOptions): Promise<void> {
         const ix = e.items.length > 1 ? right + 10 : right;
         y += para(txt, ix, y, rightW - (ix - right), { size: 8.8, lineGap: 1.8 }) + 3;
       }
-      y += 7;
+      y += 5.5;
     }
     doc.save().lineWidth(0.8).strokeColor(INK).strokeOpacity(0.25).moveTo(lineX, top + 6).lineTo(lineX, y - 16).stroke().restore();
     // повторно рисуем узлы поверх линии
-    y += 4;
+    y += 2;
   };
   timeline(sec('experience'), true);
   timeline(sec('education'), false);

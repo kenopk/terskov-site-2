@@ -29,8 +29,12 @@ describe('renderPage: главная', () => {
   });
 
   it('все секции на месте и подписаны своими заголовками', () => {
-    const ids = [...doc.querySelectorAll('main section')].map((s) => s.id);
-    expect(ids).toEqual(['hero', 'fact70', 'projects', 'skills', 'experience', 'education', 'contacts']);
+    // v3.2 «взлёт»: сверху вниз — контакты … спавн; «70 %» — вводная проектов, навыки — внутри «Работы»
+    const ids = [...doc.querySelectorAll('main > section')].map((s) => s.id);
+    expect(ids).toEqual(['contacts', 'projects', 'experience', 'education', 'hero']);
+    expect(doc.querySelector('#projects .showcase__intro')?.textContent).toBeTruthy();
+    expect(doc.querySelector('#experience #skills-title')).not.toBeNull();
+    expect([...doc.querySelectorAll('.site-nav a')].map((a) => a.getAttribute('href'))).toEqual(['#contacts', '#projects', '#experience', '#education']);
     for (const s of doc.querySelectorAll('main section')) {
       const ref = s.getAttribute('aria-labelledby');
       expect(ref, s.id).toBeTruthy();
@@ -163,8 +167,8 @@ describe('renderPage: главная', () => {
     const sk = content.site.sections.find((x) => x.id === 'skills')!;
     sk.groups = [{ label: { ru: 'Языки', en: 'Languages' }, value: { ru: 'C, C++, ассемблер', en: 'C, C++, assembly' } }];
     const d = parse(renderPage(ctx({ content })));
-    expect([...d.querySelectorAll('#skills .chip')].map((c) => c.textContent)).toEqual(['C', 'C++', 'ассемблер']);
-    expect(d.querySelector('#skills .chip')?.getAttribute('data-i18n')).toBe('section.skills.groups.0.part.0');
+    expect([...d.querySelectorAll('.skills-inline .chip')].map((c) => c.textContent)).toEqual(['C', 'C++', 'ассемблер']);
+    expect(d.querySelector('.skills-inline .chip')?.getAttribute('data-i18n')).toBe('section.skills.groups.0.part.0');
   });
 
   it('пользовательский текст экранируется', () => {
@@ -202,9 +206,8 @@ describe('главная v3: первый экран, выноски, плашк
   it('секции на плашках, стороны чередуются (R9)', () => {
     const doc = parse(renderPage(ctx()));
     const side = (id: string) => doc.querySelector(`#${id}`)?.getAttribute('data-text');
-    // R45: навыки — дрон в центре орбит, заголовок слева (исключение из чередования)
-    expect([side('fact70'), side('skills'), side('experience'), side('education'), side('contacts')]).toEqual(['left', 'left', 'left', 'right', 'center']);
-    expect(doc.querySelectorAll('main .plate .plate__bg[aria-hidden="true"]').length).toBeGreaterThanOrEqual(7);
+    expect([side('experience'), side('education'), side('contacts')]).toEqual(['left', 'right', 'center']);
+    expect(doc.querySelectorAll('main .plate .plate__bg[aria-hidden="true"]').length).toBeGreaterThanOrEqual(5);
   });
 
   it('встроенные данные: фон, строки лога, порядок секций', () => {
@@ -212,7 +215,8 @@ describe('главная v3: первый экран, выноски, плашк
     const data = JSON.parse(doc.getElementById('site-data')!.textContent!);
     expect(data.background.mode).toBe('procedural');
     expect(data.preloader.start).toBe('boot: reset');
-    expect(data.sections[0]).toBe('hero');
+    // порядок DOM сверху вниз; спавн (hero) — последним, внизу
+    expect(data.sections).toEqual(['contacts', 'projects', 'experience', 'education', 'hero']);
     expect(data.preview).toBe(false);
   });
 });
