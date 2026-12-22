@@ -61,3 +61,30 @@ describe('лог: подстановки без значения (QA B12)', () =
     expect(fill('{pct} % · {kb} KB', { pct: 50, kb: '' })).toBe('50 % ·');
   });
 });
+
+describe('О1: строка лога не обрезается, курсор — в конце строки', () => {
+  it('курсор — последний ребёнок последней строки, после текста; текст строки целиком', async () => {
+    const root = mount();
+    const long = 'init: webgl context ...... skip, static frame';
+    const p = startPreloader({ root, lines: { ...LINES, content: long }, required: ['content'], expectModel: false, reduced: true, repeat: false, vars: { lang: 'ru' } });
+    p.event('content');
+    await new Promise((r) => setTimeout(r, 30));
+    const lines = [...document.querySelectorAll('.preloader__line')];
+    const withLong = lines.find((l) => l.textContent!.includes(long))!;
+    expect(withLong.querySelector('.preloader__text')!.textContent!.endsWith(long)).toBe(true);
+    const cursor = document.querySelector('.preloader__cursor')!;
+    expect(cursor.parentElement).toBe(lines.at(-1));
+    expect(cursor.previousElementSibling?.classList.contains('preloader__text')).toBe(true);
+    expect(cursor.nextElementSibling).toBeNull();
+    await p.handover;
+  });
+
+  it('CSS: лог без переноса (white-space: pre), строка не уже текста, курсор inline-block', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync('src/styles/main.css', 'utf8');
+    expect(css).toMatch(/\.preloader__log\s*\{[^}]*white-space:\s*pre/);
+    expect(css).toMatch(/\.preloader__line\s*\{[^}]*min-width:\s*max-content/);
+    expect(css).toMatch(/\.preloader__cursor\s*\{[^}]*display:\s*inline-block/);
+    expect(css).not.toMatch(/\.preloader__log\s*\{[^}]*text-overflow/);
+  });
+});

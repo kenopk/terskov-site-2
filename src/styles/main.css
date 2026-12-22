@@ -497,7 +497,7 @@ h1, h2, h3, h4 { font-weight: 400; }
 #experience { padding-top: 0; }
 
 /* самолётик — голова линии; паркуется на узле «сейчас» (О8) */
-.route__plane { position: absolute; z-index: 2; left: -46px; top: -2px; width: 30px; height: 20px; fill: var(--accent); transform: rotate(90deg); }
+.route__plane { position: absolute; z-index: 2; left: -46px; top: 2px; width: 30px; height: 20px; fill: var(--accent); transform: rotate(90deg); }
 .js .route__plane { transform: translateY(var(--plane-dy, 0px)) rotate(90deg); }
 
 /* ---------- спецификация документов (ГОСТ 2.106 по мотивам) ---------- */
@@ -558,13 +558,17 @@ td.spec__doc { padding: 6px var(--s2); }
 .js .plist__item:not(.is-sel) .plist__desc { display: none; }
 .plist__all { text-align: right !important; font: var(--fs-label)/1.3 var(--gost-a); }
 .plist tfoot td { border-top: var(--lm) solid var(--ink); }
+@media (max-width: 559.98px) {
+  .plist__cols th:first-child, .plist__pos { width: 32px; padding-left: var(--s2); padding-right: var(--s2); }
+  .plist__status { width: auto; white-space: nowrap; }
+}
 
 /* ---------- подвал — лист 5 ---------- */
 .sheet-foot { padding: var(--s8) 0 var(--s5); }
 .sheet-foot__grid { display: grid; grid-template-columns: 1fr 1fr; border: var(--lm) solid var(--ink); }
-.sheet-foot__grid > * { padding: var(--s3); border-right: var(--lt) solid var(--ink-2); border-bottom: var(--lt) solid var(--ink-2); }
-.sheet-foot__grid > :nth-child(2n) { border-right: 0; }
-.sheet-foot__card { grid-column: 1 / -1; border-right: 0 !important; }
+.sheet-foot__grid > * { padding: var(--s3); }
+.sheet-foot__card { grid-column: 1 / -1; border-bottom: var(--lt) solid var(--ink-2); }
+.sheet-foot__channels { border-right: var(--lt) solid var(--ink-2); }
 .sheet-foot__name { font: calc(var(--fs-h2) * 0.72)/1 var(--gost-b); margin-top: 6px; }
 .sheet-foot__role { font: var(--fs-h3)/1.2 var(--gost-b); color: var(--ink-2); margin-top: var(--s1); }
 .sheet-foot__channels { display: grid; gap: var(--s2); align-content: start; }
@@ -574,7 +578,7 @@ td.spec__doc { padding: 6px var(--s2); }
 .sheet-foot__meta .label { display: block; }
 .sheet-foot__top { text-decoration: none; }
 .sheet-foot__panel { margin-top: var(--s5); }
-@media (max-width: 559.98px) { .sheet-foot__grid { grid-template-columns: 1fr; } .sheet-foot__grid > * { border-right: 0; } }
+@media (max-width: 559.98px) { .sheet-foot__grid { grid-template-columns: 1fr; } .sheet-foot__channels { border-right: 0; border-bottom: var(--lt) solid var(--ink-2); } }
 
 /* ---------- лайтбокс документов ---------- */
 .lightbox {
