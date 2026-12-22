@@ -66,7 +66,7 @@ const SECTION_TO_BLOCK: Record<string, BlockId> = { hero: 'who', skills: 'who', 
 const inside = (el: HTMLElement | null | undefined, view: HTMLElement): el is HTMLElement => Boolean(el && el !== view && view.contains(el));
 
 const LEADER_TEXT: Record<string, { ru: string; en: string }> = {
-  pad: { ru: 'площадка', en: 'helipad' },
+  pad: { ru: 'площадка', en: 'pad' },
   cloudBase: { ru: 'нижняя кромка облаков 300 м', en: 'cloud base 300 m' },
   cloudTop: { ru: 'верхняя кромка облаков 700 м', en: 'cloud tops 700 m' },
 };

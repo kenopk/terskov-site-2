@@ -54,3 +54,15 @@ describe('служебные пометки не выводятся', () => {
     });
   }
 });
+
+describe('английская версия: видимый текст без русских строк', () => {
+  const content = readContent(root);
+  for (const route of ROUTES) {
+    it(`/en/ ${route}: кириллица только в переключателе языка («Русский»)`, () => {
+      const html = renderPage({ content, lang: 'en', route, config: { base: '/', siteUrl: 'https://example.org/' }, assets: { scripts: [], styles: [] } });
+      const visible = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '');
+      const hits = [...visible.matchAll(/[^<>"]*[А-Яа-яЁё][^<>"]*/g)].map((m) => m[0].trim()).filter((s) => s !== 'RU, Русский' && s !== 'Русский');
+      expect(hits).toEqual([]);
+    });
+  }
+});
