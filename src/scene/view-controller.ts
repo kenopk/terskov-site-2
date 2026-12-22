@@ -33,6 +33,7 @@ import {
   placementAt,
   progressToU,
   reducedAltitude,
+  RESERVE_BOTTOM_PX,
   type ScreenRect,
   screenToCamera,
   smoothstep,
@@ -827,7 +828,8 @@ export class ViewController {
     const dr = this.lastRect;
     for (const l of list) {
       if (!l.at) continue;
-      if (l.at.x < 8 || l.at.x > W - 8 || l.at.y < 24 || l.at.y > H - 8) l.at = null;
+      // в поле окна, выше нижней полосы (подпись высоты справа, кнопки движения слева — ФС-С33)
+      if (l.at.x < 8 || l.at.x > W - 8 || l.at.y < 24 || l.at.y > H - RESERVE_BOTTOM_PX) l.at = null;
       else if (dr && l.at.x > dr.left - 8 && l.at.x < dr.right + 8 && l.at.y > dr.top - 8 && l.at.y < dr.bottom + 8) l.at = null;
     }
     this.leaders.update(list, W, H, this.palette.ink);

@@ -249,8 +249,19 @@ export interface Placement {
   spanPx: number;
 }
 
-/** Базовый экранный размах дрона в окне, px: 42 % ширины, не больше 0,65 высоты (окно 390 × 200 — по высоте: иначе взлёт не влезает). */
-export const baseSpanPx = (W: number, H: number): number => Math.max(40, Math.min(0.42 * W, 0.65 * H));
+/** Базовый экранный размах дрона в окне, px: 42 % ширины, не больше 0,55 высоты (окно 390 × 200 — по высоте: иначе взлёт не влезает). */
+export const baseSpanPx = (W: number, H: number): number => Math.max(40, Math.min(0.42 * W, 0.55 * H));
+
+/**
+ * Нижняя полоса окна, куда дрон не опускается (ФС-С33): справа — подпись высоты страницы 160 × 32 px, слева на
+ * телефоне — кнопки движения ≈ 200 × 40 px. Проще и надёжнее держать свободной всю полосу 44 px.
+ */
+export const RESERVE_BOTTOM_PX = 44;
+/** Те же углы прямоугольниками (для выносок и проверок), px окна. */
+export const reservedZones = (W: number, H: number): Array<{ left: number; top: number; right: number; bottom: number }> => [
+  { left: W - 160, top: H - 32, right: W, bottom: H },
+  { left: 0, top: H - 40, right: Math.min(W, 200), bottom: H },
+];
 
 /** Высота экранной рамки дрона от размаха (модель широкая, ≈ 5 : 1, с запасом на ракурс). */
 export const DRONE_ASPECT = 0.32;
@@ -290,8 +301,8 @@ export function cruiseY(W: number, H: number): number {
     const pitch = padPitch(l[1], d, ALT_KEYS[0], TAKEOFF.height);
     const w = cameraToWorld(l, ALT_KEYS[0], pitch, 0);
     const s = worldToScreen([w[0], 0.1, w[2]], ALT_KEYS[0], pitch, 0, W, H);
-    // низ стоящего дрона не ниже 95 % окна (вид сверху: фюзеляж удлиняет рамку — запас ×2,2 к высоте)
-    if (s && s.y + (halfH * 2.2 * d) / Math.max(0.5, s.depth) <= 0.95 * H) break;
+    // низ стоящего дрона — выше нижней полосы окна (вид сверху: фюзеляж удлиняет рамку — запас ×2,2 к высоте)
+    if (s && s.y + (halfH * 2.2 * d) / Math.max(0.5, s.depth) <= H - RESERVE_BOTTOM_PX) break;
   }
   const out = Math.max(top, y);
   if (cruiseMemo.size > 64) cruiseMemo.clear();
@@ -350,13 +361,15 @@ export interface ScreenRect {
 
 /**
  * Область модели проекта в окне (§2.3): центр окна, но не ближе MODEL_GAP_PX к рамке дрона. Из двух полос —
- * под дроном и правее дрона — берётся та, где квадрат модели больше; поле 16 px от краёв окна.
+ * под дроном и правее дрона — берётся та, где квадрат модели больше; поле 16 px от краёв, снизу — над полосой 44 px.
  */
 export function modelRegion(W: number, H: number, drone: ScreenRect): ScreenRect {
   const m = 16;
   const g = MODEL_GAP_PX;
-  const below: ScreenRect = { left: m, top: Math.max(m, drone.bottom + g), right: W - m, bottom: H - m };
-  const right: ScreenRect = { left: Math.max(m, drone.right + g), top: m, right: W - m, bottom: H - m };
+  // снизу — над полосой подписи высоты и кнопок движения (ФС-С33)
+  const b = H - RESERVE_BOTTOM_PX;
+  const below: ScreenRect = { left: m, top: Math.max(m, drone.bottom + g), right: W - m, bottom: b };
+  const right: ScreenRect = { left: Math.max(m, drone.right + g), top: m, right: W - m, bottom: b };
   const sq = (r: ScreenRect) => Math.max(0, Math.min(r.right - r.left, r.bottom - r.top));
   return sq(right) > sq(below) ? right : below;
 }

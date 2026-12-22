@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import droneConfig from '../../content/drone.config.json';
 import type { DroneState, SceneApi, SceneContext, SceneEvents } from '../../src/client/scene-contract.ts';
-import { altitudeAt, MODEL_GAP_PX, overlapsWithGap, REDUCED_ALT } from '../../src/scene/core/flight.ts';
+import { altitudeAt, MODEL_GAP_PX, overlapsWithGap, REDUCED_ALT, reservedZones } from '../../src/scene/core/flight.ts';
 import { PALETTES } from '../../src/scene/core/sky-mode.ts';
 import { mountView, type ViewController } from '../../src/scene/view-controller.ts';
 import type { ViewStageLike, ViewStageOpts } from '../../src/scene/webgl/view-stage.ts';
@@ -261,6 +261,8 @@ describe('взлёт по прокрутке (R47) и дрон всегда в �
     expect(r.bottom).toBeLessThanOrEqual(wh + 2);
     expect(r.left).toBeGreaterThanOrEqual(-2);
     expect(r.right).toBeLessThanOrEqual(ww + 2);
+    // не под подписью высоты и кнопками движения (ФС-С33)
+    for (const z of reservedZones(ww, wh)) expect(overlapsWithGap(r, z, 0)).toBe(false);
     expect(env.log.states).toEqual([]);
   });
 
@@ -281,6 +283,7 @@ describe('взлёт по прокрутке (R47) и дрон всегда в �
       expect(r.right).toBeLessThanOrEqual(ww + 2);
       expect(r.bottom).toBeLessThanOrEqual(wh + 2);
       expect(r.right - r.left).toBeGreaterThan(30);
+      for (const z of reservedZones(ww, wh)) expect(overlapsWithGap(r, z, 0)).toBe(false);
     }
   });
 

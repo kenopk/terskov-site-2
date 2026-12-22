@@ -26,6 +26,7 @@ import {
   placementAt,
   progressToU,
   reducedAltitude,
+  reservedZones,
   screenToCamera,
   takeoffAt,
   TAKEOFF,
@@ -208,8 +209,9 @@ describe('дрон в окне: всегда в кадре, переходы —
       const d = droneBox(placementAt(3.5, W, H, { project: true }));
       const r = modelRegion(W, H, d);
       expect(overlapsWithGap(r, d, MODEL_GAP_PX - 1e-6)).toBe(false);
+      for (const z of reservedZones(W, H)) expect(overlapsWithGap(r, z, 0)).toBe(false);
       expect(r.right - r.left).toBeGreaterThan(60);
-      expect(r.bottom - r.top).toBeGreaterThan(60);
+      expect(r.bottom - r.top).toBeGreaterThan(H < 300 ? 40 : 60);
     }
   });
 
