@@ -10,7 +10,7 @@ import type { BuildConfig } from './config.ts';
 const TYPES: Record<string, string> = {
   '.avif': 'image/avif', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream',
-  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.json': 'application/json',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.json': 'application/json', '.pdf': 'application/pdf',
 };
 
 export function devPages(cfg: BuildConfig, root = process.cwd()): Plugin {
@@ -54,9 +54,16 @@ export function devPages(cfg: BuildConfig, root = process.cwd()): Plugin {
           // витрина: модели и рендеры прямо из исходников (без WebP и копирования)
           const { projectMedia } = (await server.ssrLoadModule('/scripts/lib/project-media.ts')) as typeof import('./project-media.ts');
           const exhibits = await projectMedia(content, { root, outDir: null, base: cfg.base, preview: false, warn: () => {} });
+          // документы об образовании: миниатюра, страница и PDF — прямо из assets/certificates (без производных)
+          const certDir = `${cfg.base}assets/certificates/`;
+          const certificates = Object.fromEntries(content.certificates.map((c) => [c.slug, {
+            thumb: { src: `${certDir}${c.slug}-thumb.webp`, width: 64, height: 45 },
+            page: { src: `${certDir}${c.slug}-p1.webp` },
+            pdf: `${certDir}${c.slug}.pdf`,
+          }]));
           const ctx: import('../../src/render/pages.ts').RenderContext = {
             content, config: cfg, lang: parsed?.lang ?? 'ru', route: parsed?.route ?? 'home',
-            assets: { scripts: [`${cfg.base}src/main.ts`], styles: [], poster, stills, exhibits },
+            assets: { scripts: [`${cfg.base}src/main.ts`], styles: [], poster, stills, exhibits, certificates },
           };
           const html = isRoot ? pages.renderRootIndex(ctx) : parsed ? pages.renderPage(ctx) : pages.render404(ctx);
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
