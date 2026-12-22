@@ -56,16 +56,19 @@ function boot() {
   const i18n = initI18n(document, {
     transition: (swap) => langTransition(swap),
   });
+  // мгновенный сдвиг прокрутки (Lenis знает о нём) — смена языка и палитры без прыжка страницы
+  const scrollBy = (dy: number) => {
+    if (scroll.lenis) scroll.lenis.scrollTo(scroll.lenis.animatedScroll + dy, { immediate: true, force: true });
+    else window.scrollBy(0, dy);
+  };
   const langTransition = createLangTransition({
     reduced,
-    scrollBy: (dy) => {
-      if (scroll.lenis) scroll.lenis.scrollTo(scroll.lenis.animatedScroll + dy, { immediate: true, force: true });
-      else window.scrollBy(0, dy);
-    },
+    scrollBy,
     onSwapped: () => announce(i18n.t('ui.langChanged')),
   });
   const t = (k: string) => i18n.t(k);
-  initThemeButton(t, announce);
+  const headerH = () => document.querySelector<HTMLElement>('.stamp-header')?.getBoundingClientRect().bottom ?? 0;
+  initThemeButton(t, announce, { scrollBy, top: () => Math.max(0, headerH()) });
   initPreviewCredits(scroll.scrollTo);
   if (d.route !== 'home') return;
 

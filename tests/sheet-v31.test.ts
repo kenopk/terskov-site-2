@@ -99,7 +99,8 @@ describe('палитра по местному времени (ТЗ v3 п. 4, к
     expect(themeAt(3, 12 * 60)).toBe('day');
   });
   it('ранний скрипт: та же функция, перепроверка раз в 10 минут, без prefers-color-scheme', () => {
-    expect(BOOT_SCRIPT).toContain('setInterval(apply,600000)');
+    // В4: перепроверка зовёт window.__applyTheme (страница оборачивает его сохранением позиции прокрутки)
+    expect(BOOT_SCRIPT).toContain('setInterval(function(){(window.__applyTheme||apply)()},600000)');
     expect(BOOT_SCRIPT).not.toContain('prefers-color-scheme');
     // скрипт исполняется сам по себе (функция встроена через toString)
     const html = { classList: new Set<string>(), attrs: {} as Record<string, string> };

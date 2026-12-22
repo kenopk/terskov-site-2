@@ -4,6 +4,7 @@
  */
 import { SHEET_IDS, type SheetId, altitudeAt, flightAt } from '../../shared/flight.ts';
 import { THEMES, THEME_MODES, THEME_RECHECK_MS, THEME_STORAGE_KEY, type ThemeMode, themeOf } from '../../shared/theme.ts';
+import { type KeepScrollOptions, keepScroll } from './keep-scroll.ts';
 import { PROJECT_SELECT_EVENT, SHEET_CHANGE_EVENT, type FlightApi, type ProjectsApi } from './view-contract.ts';
 
 /** Линия чтения: доля высоты окна */
@@ -27,13 +28,19 @@ export function applyTheme(mode: ThemeMode = readMode(), now = new Date()) {
   html.dataset.themeMode = mode;
 }
 
-/** Кнопка палитры: авто → день → сумерки → ночь → авто. Выбор — localStorage theme.mode, применяет ранний скрипт. */
-export function initThemeButton(t: (k: string) => string, announce: (s: string) => void) {
+/**
+ * Кнопка палитры: авто → день → сумерки → ночь → авто. Выбор — localStorage theme.mode, применяет ранний скрипт.
+ * В4: любая смена палитры (кнопка и перепроверка времени раннего скрипта через window.__applyTheme) — без сдвига
+ * страницы: keepScroll держит якорный элемент на месте.
+ */
+export function initThemeButton(t: (k: string) => string, announce: (s: string) => void, keep: KeepScrollOptions = {}) {
   if (!window.__applyTheme) {
     window.__applyTheme = () => applyTheme();
     applyTheme();
-    window.setInterval(() => applyTheme(), THEME_RECHECK_MS);
+    window.setInterval(() => window.__applyTheme?.(), THEME_RECHECK_MS);
   }
+  const base = window.__applyTheme;
+  window.__applyTheme = () => { keepScroll(base, keep); };
   const btn = document.querySelector<HTMLButtonElement>('[data-theme-btn]');
   if (!btn) return;
   const current = (): ThemeMode => (document.documentElement.dataset.themeMode as ThemeMode | undefined) ?? readMode();
@@ -46,7 +53,7 @@ export function initThemeButton(t: (k: string) => string, announce: (s: string) 
       if (next === 'auto') localStorage.removeItem(THEME_STORAGE_KEY);
       else localStorage.setItem(THEME_STORAGE_KEY, next);
       window.__applyTheme?.();
-    } catch { /* песочница: выбор действует до перезагрузки */ applyTheme(next); }
+    } catch { /* песочница: выбор действует до перезагрузки */ keepScroll(() => applyTheme(next), keep); }
     btn.setAttribute('aria-label', label());
     announce(label());
   });
