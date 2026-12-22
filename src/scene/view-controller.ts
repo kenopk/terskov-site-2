@@ -78,6 +78,8 @@ export interface ViewDeps {
   keepAlive?: boolean;
   /** reduced motion: статичные кадры по блокам (без взлёта, без покачивания, смена — затухание 200 мс) */
   frames?: boolean;
+  /** тесты и отладка: сам контроллер (lastFrame) */
+  onController?: (c: ViewController) => void;
 }
 
 interface ProjectRef {
@@ -89,6 +91,7 @@ export { findViewElement } from './view-controller-find.ts';
 
 export async function mountView(ctx: SceneContext, view: HTMLElement, deps: ViewDeps = {}): Promise<SceneApi | void> {
   const c = new ViewController(ctx, view, deps);
+  deps.onController?.(c);
   return (await c.init()) ? c.api : undefined;
 }
 
@@ -120,6 +123,7 @@ export class ViewController {
   private fx = 0;
   private spans: BlockSpan[] = [];
   private spansAt = -Infinity;
+  private spansKey = '';
   private measureDirty = true;
 
   // полёт
@@ -379,9 +383,12 @@ export class ViewController {
     const sy = typeof window !== 'undefined' ? window.scrollY : sc.y;
     const rects = this.blockRects(sy);
     const vh = typeof innerHeight === 'number' ? innerHeight : 900;
-    this.spans = rects.length ? blockSpans(rects, vh, sc.limit) : conceptSpans(sc.limit);
+    const spans = rects.length ? blockSpans(rects, vh, sc.limit) : conceptSpans(sc.limit);
+    const key = spans.map((b) => `${b.id}:${Math.round(b.start)}-${Math.round(b.end)}`).join('|');
+    if (key !== this.spansKey) this.dirty = true;
+    this.spansKey = key;
+    this.spans = spans;
     this.spansAt = this.now;
-    this.dirty = true;
   }
 
   // ---------------------------------------------------------------- старт, API
@@ -605,7 +612,6 @@ export class ViewController {
       this.ctx.report.event('parked');
     }
     if (live && started && !tk.done) this.dirty = true;
-    const follow = smoothstep(ALT0 + 0.15, ALT0 + 6, alt);
     // крен по горизонтальному перелёту (≤ 8°), тангаж при наборе (≤ 6°)
     if (live) {
       const vx = Number.isFinite(this.prevX) && dt > 0 ? (pl.x - this.prevX) / dt / Math.max(1, W) : 0;
@@ -620,7 +626,7 @@ export class ViewController {
     this.prevAlt = alt;
     const moving = live && !this.paused;
     const bob = moving ? 0.03 * Math.sin(2 * Math.PI * 0.4 * time) * tk.lift : 0;
-    const sway = moving ? 3 * Math.sin(time * 0.35) : 0;
+    const sway = moving ? 3 * Math.sin(time * 0.35) * tk.lift : 0;
     const droneVisible = this.stage.world.hasDrone;
 
     // ---- модель проекта
@@ -635,7 +641,6 @@ export class ViewController {
       drone: {
         visible: droneVisible,
         local,
-        follow,
         lift: tk.lift,
         scale: pl.scale,
         yawDeg: 30 + sway,
@@ -739,12 +744,15 @@ export class ViewController {
     // смена проекта: старая гаснет, новая проявляется (не масштабированием из нуля)
     const ready = this.stage.world.hasProject(sel);
     if (this.modelSlug !== sel) {
-      this.modelFade = live ? Math.max(0, this.modelFade - dt / 0.25) : 0;
-      if (this.modelFade <= 0 || !this.modelSlug || !this.stage.world.hasProject(this.modelSlug)) {
+      const prev = this.modelSlug;
+      if (prev && live && this.modelFade > 0 && this.stage.world.hasProject(prev)) {
+        this.modelFade = Math.max(0, this.modelFade - dt / 0.25);
+        this.dirty = true;
+      } else {
         this.modelSlug = ready ? sel : null;
         this.modelFade = 0;
+        if (this.modelSlug !== prev) this.dirty = true;
       }
-      this.dirty = true;
     } else if (ready) {
       const f = live ? Math.min(1, this.modelFade + dt / 0.35) : 1;
       if (f !== this.modelFade) this.dirty = true;

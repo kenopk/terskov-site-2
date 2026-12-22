@@ -30,6 +30,7 @@ import {
   takeoffAt,
   TAKEOFF,
   VIEW_VFOV,
+  worldToScreen,
 } from '../../src/scene/core/flight.ts';
 import { fbmTexture } from '../../src/scene/core/noise-tex.ts';
 import { mixPalette, PALETTES, readSkyMode, skyModeByClock, transitionSeconds } from '../../src/scene/core/sky-mode.ts';
@@ -236,6 +237,10 @@ describe('камера окна: экран ↔ мир', () => {
       const v = new Vector3(...w).project(cam);
       expect((v.x * 0.5 + 0.5) * W).toBeCloseTo(420, 3);
       expect((-v.y * 0.5 + 0.5) * H).toBeCloseTo(310, 3);
+      const s = worldToScreen(w, alt, pitch, yaw, W, H)!;
+      expect(s.x).toBeCloseTo(420, 3);
+      expect(s.y).toBeCloseTo(310, 3);
+      expect(s.depth).toBeCloseTo(7, 6);
     }
   });
 

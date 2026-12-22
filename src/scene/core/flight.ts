@@ -249,8 +249,8 @@ export interface Placement {
   spanPx: number;
 }
 
-/** Базовый экранный размах дрона в окне, px: 42 % ширины, не выше 1,6 высоты (окно 390 × 200 — по высоте). */
-export const baseSpanPx = (W: number, H: number): number => Math.max(40, Math.min(0.42 * W, 1.6 * H));
+/** Базовый экранный размах дрона в окне, px: 42 % ширины, не больше 0,65 высоты (окно 390 × 200 — по высоте: иначе взлёт не влезает). */
+export const baseSpanPx = (W: number, H: number): number => Math.max(40, Math.min(0.42 * W, 0.65 * H));
 
 /** Высота экранной рамки дрона от размаха (модель широкая, ≈ 5 : 1, с запасом на ракурс). */
 export const DRONE_ASPECT = 0.32;
@@ -270,6 +270,35 @@ export function cornerPoint(W: number, H: number, scale: number): { x: number; y
   return { x: m + span / 2, y: m + (span * DRONE_ASPECT) / 2 + 4 };
 }
 
+const cruiseMemo = new Map<string, number>();
+
+/**
+ * Высота точки висения в окне (px): 0,56 высоты, но выше, если иначе стоящий на «H» дрон (на 1,2 м ниже точки
+ * висения, камера на 1,6 м) не помещается в низкое окно (телефон 390 × 200). Считается по настоящей проекции.
+ */
+export function cruiseY(W: number, H: number): number {
+  const key = `${Math.round(W)}x${Math.round(H)}`;
+  const hit = cruiseMemo.get(key);
+  if (hit != null) return hit;
+  const spanPx = baseSpanPx(W, H);
+  const d = depthForSize(DRONE_SPAN_M, spanPx, H);
+  const halfH = (spanPx * DRONE_ASPECT) / 2;
+  const top = halfH + 10;
+  let y = CRUISE.fy * H;
+  for (; y > top; y -= 2) {
+    const l = screenToCamera(W / 2, y, d, W, H);
+    const pitch = padPitch(l[1], d, ALT_KEYS[0], TAKEOFF.height);
+    const w = cameraToWorld(l, ALT_KEYS[0], pitch, 0);
+    const s = worldToScreen([w[0], 0.1, w[2]], ALT_KEYS[0], pitch, 0, W, H);
+    // низ стоящего дрона не ниже 95 % окна (вид сверху: фюзеляж удлиняет рамку — запас ×2,2 к высоте)
+    if (s && s.y + (halfH * 2.2 * d) / Math.max(0.5, s.depth) <= 0.95 * H) break;
+  }
+  const out = Math.max(top, y);
+  if (cruiseMemo.size > 64) cruiseMemo.clear();
+  cruiseMemo.set(key, out);
+  return out;
+}
+
 export interface PlacementOpts {
   /** в «Пет-проектах» показана модель (или постер страницы) — дрон уходит в угол */
   project: boolean;
@@ -283,7 +312,7 @@ export interface PlacementOpts {
  */
 export function placementAt(u: number, W: number, H: number, o: PlacementOpts): Placement {
   const spanPx = baseSpanPx(W, H);
-  const cruise = { x: CRUISE.fx * W, y: CRUISE.fy * H, s: 1 };
+  const cruise = { x: CRUISE.fx * W, y: cruiseY(W, H), s: 1 };
   // на очень широком низком окне (390 × 200) «центр-справа» ближе к центру, чтобы крыло не упиралось в край
   const half = spanPx / 2;
   cruise.x = Math.min(cruise.x, W - half - 12);
@@ -363,6 +392,26 @@ export function padPitch(yL: number, d: number, camAlt: number, hoverAlt: number
   const p2 = phi + a - 2 * Math.PI;
   const best = Math.abs(p1) <= Math.abs(p2) ? p1 : p2;
   return clamp(best / DEG, -30, 30);
+}
+
+/** Мир → px окна (обратное cameraToWorld + перспектива); null — точка за камерой. depth — расстояние вдоль взгляда. */
+export function worldToScreen(p: V3, alt: number, pitchDeg: number, yawDeg: number, W: number, H: number, vfovDeg = VIEW_VFOV): { x: number; y: number; depth: number } | null {
+  const a = pitchDeg * DEG;
+  const b = yawDeg * DEG;
+  const x0 = p[0];
+  const y0 = p[1] - alt;
+  const z0 = p[2];
+  // обратный разворот (−yaw), затем обратный наклон (−pitch)
+  const x1 = x0 * Math.cos(b) - z0 * Math.sin(b);
+  const z1 = x0 * Math.sin(b) + z0 * Math.cos(b);
+  const y2 = y0 * Math.cos(a) + z1 * Math.sin(a);
+  const z2 = -y0 * Math.sin(a) + z1 * Math.cos(a);
+  if (z2 > -1e-3) return null;
+  const tanV = Math.tan((vfovDeg * DEG) / 2);
+  const depth = -z2;
+  const nx = x1 / (depth * tanV * (W / H));
+  const ny = y2 / (depth * tanV);
+  return { x: (nx * 0.5 + 0.5) * W, y: (0.5 - ny * 0.5) * H, depth };
 }
 
 /** Поворот точки из осей камеры в мир: камера на (0, alt, 0), наклон pitch (вверх +), рыскание yaw (влево +). */

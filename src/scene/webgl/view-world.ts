@@ -68,11 +68,9 @@ export const LIGHTS_LAYER = 1;
 
 export interface DronePose {
   visible: boolean;
-  /** центр дрона в осях камеры (м) */
+  /** центр дрона в осях камеры (м) — точка висения; на высоте загрузки она ровно над «H» (площадку ставит контроллер) */
   local: V3;
-  /** 0 — стоит/висит над площадкой (мир), 1 — привязан к камере */
-  follow: number;
-  /** доля подъёма с площадки 0…1 */
+  /** доля подъёма с площадки 0…1: до взлёта дрон ниже точки висения на hoverM (стоит на «H») */
   lift: number;
   /** масштаб (0,4 в углу «Пет-проектов») — к нормированному размаху DRONE_SPAN_M */
   scale: number;
@@ -519,14 +517,11 @@ export class ViewWorld {
     const d = f.drone;
     const root = this.drone.root;
     root.visible = d.visible && this.drone.hasModel;
+    // дрон поднимается вместе с камерой (всегда в своей точке окна); до взлёта — на «H», ниже точки висения
     const attached = cameraToWorld(d.local, f.alt, f.pitchDeg, f.yawDeg);
-    const padHover: V3 = [this.pad.x, this.hoverM * d.lift, this.pad.z];
-    const k = Math.max(0, Math.min(1, d.follow));
-    root.position.set(
-      padHover[0] + (attached[0] - padHover[0]) * k,
-      padHover[1] + (attached[1] - padHover[1]) * k + d.bob,
-      padHover[2] + (attached[2] - padHover[2]) * k,
-    );
+    // стоит на опорах: центр выше земли на −min.y габарита
+    const stand = this.droneBox ? Math.max(0, -this.droneBox.min.y) * this.droneNorm * d.scale : 0.1;
+    root.position.set(attached[0], attached[1] - (1 - Math.max(0, Math.min(1, d.lift))) * Math.max(0, this.hoverM - stand) + d.bob, attached[2]);
     root.rotation.set(d.pitchDeg * DEG, (f.yawDeg + d.yawDeg) * DEG, d.rollDeg * DEG);
     root.scale.setScalar(this.droneNorm * d.scale);
     root.updateMatrixWorld(true);
