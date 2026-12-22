@@ -228,10 +228,10 @@ const CHANNEL_ICONS: Record<Channel['kind'], string> = {
 };
 const channelIcon = (k: Channel['kind']) => `<svg class="ch-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">${CHANNEL_ICONS[k]}</svg>`;
 
-function channelLink(t: T, ch: Channel, cls: string, show: 'value' | 'label' | 'icon'): string {
+function channelLink(t: T, ch: Channel, cls: string, show: 'value' | 'label' | 'icon' | 'both'): string {
   const text = show === 'icon'
     ? `${channelIcon(ch.kind)}<span class="visually-hidden">${esc(ch.label)}: ${esc(ch.value)}</span>`
-    : show === 'label' ? esc(ch.label) : esc(ch.value);
+    : show === 'label' ? esc(ch.label) : show === 'both' ? `${esc(ch.label)} ${esc(ch.value)}` : esc(ch.value);
   return `<a${attrs({ class: cls, href: ch.href, target: ch.external ? '_blank' : null, rel: ch.external ? 'me noopener' : null, 'data-channel': ch.kind })}>${text}${ch.external ? newTab(t) : tx(t, 'ui.mailtoHint', 'span', { class: 'visually-hidden' })}</a>`;
 }
 
@@ -256,7 +256,7 @@ function header(c: RenderContext, t: T): string {
   return `<header class="stamp-header" data-header>
 ${name}
 ${tx(t, 'site.role', 'span', { class: 'stamp-header__role' })}
-<ul${attrs({ class: 'stamp-header__channels', 'aria-label': t('ui.channelsAria'), 'data-i18n-attr': 'aria-label:ui.channelsAria' })}>${ch.map((x) => `<li>${channelLink(t, x, 'stamp-header__ch', x.kind === 'email' || x.kind === 'telegram' ? 'value' : 'label')}</li>`).join('')}</ul>
+<ul${attrs({ class: 'stamp-header__channels', 'aria-label': t('ui.channelsAria'), 'data-i18n-attr': 'aria-label:ui.channelsAria' })}>${ch.map((x) => `<li>${channelLink(t, x, 'stamp-header__ch', x.kind === 'email' ? 'value' : x.kind === 'telegram' ? 'both' : 'label')}</li>`).join('')}</ul>
 ${pdfLink(c, t, 'ui.resumePdfShort', 'stamp-header__pdf')}
 ${langSwitch(c, t)}
 ${themeButton(t)}
