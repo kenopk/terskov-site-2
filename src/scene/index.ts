@@ -10,6 +10,7 @@
  */
 import type { SceneApi, SceneContext } from '../client/scene-contract.ts';
 import { decideMode, type MotionOverride, type SceneMode } from './core/mode.ts';
+import { findViewElement } from './view-controller-find.ts';
 import { probeWebGL2, resolveKeepAlive, StatusBoard } from './status.ts';
 
 let board: StatusBoard | null = null;
@@ -45,6 +46,24 @@ export async function mount(ctx: SceneContext): Promise<SceneApi | void> {
       override,
     });
     status.patch({ mode: decision.mode, quality: decision.quality, profile: decision.profile });
+    // v7 (R47, концепт v3.1): на странице есть окно «Вид А» — сцена рисует только в нём (view-controller.ts);
+    // reduced motion / «анимация выключена» — те же 5 статичных кадров по блокам, без взлёта и покачивания
+    const view = findViewElement(ctx);
+    const framesOnly = decision.mode === 'static' && (decision.reason === 'reduced-motion' || decision.reason === 'user-off');
+    if (view && (decision.mode === 'full' || framesOnly)) {
+      status.set('starting', decision.reason, `окно «Вид А»: ${decision.details}`);
+      let vmod: typeof import('./view-controller.ts');
+      try {
+        vmod = await import('./view-controller.ts');
+      } catch (e) {
+        status.set('failed', 'chunk-load', `не загрузился модуль окна «Вид А»: ${String(e)}`);
+        ctx.report.event('webgl_fail');
+        ctx.report.state('failed');
+        for (const it of ctx.showcase?.items ?? []) ctx.report.exhibit?.(it.slug, 'failed');
+        return;
+      }
+      return await vmod.mountView(ctx, view, { status, quality: decision.quality, profile: decision.profile, keepAlive, frames: framesOnly });
+    }
     if (decision.mode === 'static') {
       status.set('static', decision.reason, decision.details);
       ctx.report.event(decision.reason === 'reduced-motion' || decision.reason === 'user-off' ? 'reduced_motion' : 'webgl_fail');
