@@ -85,7 +85,8 @@ export function initClimb({ scroller, invertWheel }: ClimbOptions) {
 export function pinToBottom(scroller: ClimbScroller): () => void {
   if (location.hash) return () => {};
   let pinned = true;
-  const stick = () => { if (pinned) scroller.to(scroller.limit(), true); };
+  // предел берём с запасом: to() сам ограничит его текущей высотой документа (у Lenis limit мог ещё не обновиться)
+  const stick = () => { if (pinned) scroller.to(Number.MAX_SAFE_INTEGER, true); };
   const release = () => {
     if (!pinned) return;
     pinned = false;

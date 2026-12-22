@@ -65,7 +65,7 @@ function boot() {
         if (scroll.lenis) {
           if (immediate) { scroll.lenis.resize(); window.scrollTo(0, Math.min(y, docLimit())); }
           scroll.lenis.scrollTo(Math.min(y, docLimit()), { immediate, force: true, lerp: immediate ? undefined : 0.12 });
-        } else window.scrollTo({ top: y, behavior: 'auto' });
+        } else window.scrollTo({ top: Math.min(y, docLimit()), behavior: 'auto' });
       },
     };
     initClimb({ scroller, invertWheel: !scroll.lenis });
