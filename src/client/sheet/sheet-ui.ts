@@ -3,7 +3,7 @@
  * выбор проекта в перечне (управляет окном «Вид А»), подпись высоты вида по прогрессу полёта.
  */
 import { SHEET_IDS, type SheetId, altitudeAt, flightAt } from '../../shared/flight.ts';
-import { THEME_MODES, THEME_STORAGE_KEY, type ThemeMode } from '../../shared/theme.ts';
+import { THEMES, THEME_MODES, THEME_RECHECK_MS, THEME_STORAGE_KEY, type ThemeMode, themeOf } from '../../shared/theme.ts';
 import { PROJECT_SELECT_EVENT, SHEET_CHANGE_EVENT, type FlightApi, type ProjectsApi } from './view-contract.ts';
 
 /** Линия чтения: доля высоты окна */
@@ -19,20 +19,34 @@ const readMode = (): ThemeMode => {
   return (THEME_MODES as readonly string[]).includes(m ?? '') ? (m as ThemeMode) : 'auto';
 };
 
+/** То же, что ранний скрипт <head>: класс theme-* по выбору или по местному времени (страховка, если скрипт не выполнился). */
+export function applyTheme(mode: ThemeMode = readMode(), now = new Date()) {
+  const html = document.documentElement;
+  const theme = mode === 'auto' ? themeOf(now) : mode;
+  THEMES.forEach((x) => html.classList.toggle(`theme-${x}`, x === theme));
+  html.dataset.themeMode = mode;
+}
+
 /** Кнопка палитры: авто → день → сумерки → ночь → авто. Выбор — localStorage theme.mode, применяет ранний скрипт. */
 export function initThemeButton(t: (k: string) => string, announce: (s: string) => void) {
+  if (!window.__applyTheme) {
+    window.__applyTheme = () => applyTheme();
+    applyTheme();
+    window.setInterval(() => applyTheme(), THEME_RECHECK_MS);
+  }
   const btn = document.querySelector<HTMLButtonElement>('[data-theme-btn]');
   if (!btn) return;
-  const label = () => `${t('v31.theme.label')}: ${t(`v31.theme.${readMode()}`)}`;
+  const current = (): ThemeMode => (document.documentElement.dataset.themeMode as ThemeMode | undefined) ?? readMode();
+  const label = () => `${t('v31.theme.label')}: ${t(`v31.theme.${current()}`)}`;
   btn.hidden = false;
   btn.setAttribute('aria-label', label());
   btn.addEventListener('click', () => {
-    const next = THEME_MODES[(THEME_MODES.indexOf(readMode()) + 1) % THEME_MODES.length]!;
+    const next = THEME_MODES[(THEME_MODES.indexOf(current()) + 1) % THEME_MODES.length]!;
     try {
       if (next === 'auto') localStorage.removeItem(THEME_STORAGE_KEY);
       else localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch { /* песочница: выбор действует до перезагрузки */ document.documentElement.dataset.themeMode = next; }
-    window.__applyTheme?.();
+      window.__applyTheme?.();
+    } catch { /* песочница: выбор действует до перезагрузки */ applyTheme(next); }
     btn.setAttribute('aria-label', label());
     announce(label());
   });

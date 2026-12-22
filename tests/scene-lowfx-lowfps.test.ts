@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * Заявки сцены С-ФС32 и С-ФС33 (Ф1, слабый ПК):
- *  - С-ФС32: класс is-lowfx на <html> (ставит сцена в глубоком ярусе качества) снимает backdrop-filter со всех
- *    плашек из заявки — панели секций, витрина, контакты, шапка, кнопки героя, орбиты, маршрут, лента;
+ * Заявка сцены С-ФС33 (Ф1, слабый ПК; С-ФС32 снята в v3.1 — размытия нет во всём проекте):
  *  - С-ФС33: событие scene:lowfps (сцена ушла в статику по низкому fps) → кнопка движения «Продолжить анимацию»
  *    без записи motion.paused; нажатие → onResume (в main.ts — remount(), тот же путь, что «Включить анимацию»).
  */
@@ -21,37 +19,6 @@ const RU: Record<string, string> = {
 const EN: Record<string, string> = {
   'ui.motionPause': 'Pause animation', 'ui.motionResume': 'Resume animation', 'ui.motionEnable': 'Turn on animation',
 };
-
-describe('С-ФС32: is-lowfx — плашки поверх сцены без размытия', () => {
-  const css = readFileSync(join(process.cwd(), 'src/styles/main.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const off = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-    .filter((m) => m[1]!.includes('.is-lowfx') && /backdrop-filter:\s*none/.test(m[2]!))
-    .map((m) => m[1]!).join(',');
-  const named: Array<[string, string]> = [
-    ['панели секций и плашки витрины/контактов', '.plate__bg'],
-    ['шапка', '.site-header__bg'], ['шапка: имя', '.site-header__name'], ['меню', '.site-nav'],
-    ['кнопки героя и движения', '.motion-ctl__btn'], ['дымка героя', '.hero__haze'],
-    ['бирки орбит', '.orbit-tag'], ['рамка орбит', '.skills-orbit__bg'],
-    ['маршрут', '.waypoint__bg'], ['лента', '.ribbon__tag'], ['лента: кнопки', '.ribbon__btn'],
-    ['стеклянные бирки', '.glass-tag'], ['выноски дрона', '.callout'], ['подвал', '.site-footer__bg'],
-  ];
-  it.each(named)('%s (%s)', (_what, cls) => {
-    expect(off).toContain(cls);
-  });
-
-  it('фон плотнее: α 0,78 (как готовое правило для бирок)', () => {
-    expect(css).toMatch(/:root\.is-lowfx \{ --plate-a: 0\.78; \}/);
-  });
-
-  it('стеклянные плашки есть в разметке главной', () => {
-    const html = renderPage({
-      content: sampleContent(), lang: 'ru', route: 'home',
-      config: { base: '/', siteUrl: 'https://example.org/' },
-      assets: { scripts: [], styles: [], stills: { hero: { src: '/h.webp' }, close: { src: '/c.webp' } } },
-    });
-    for (const cls of ['plate__bg', 'site-header__bg', 'hero__haze', 'motion-ctl__btn']) expect(html).toContain(cls);
-  });
-});
 
 describe('С-ФС33: «Продолжить анимацию» после авто-статики (scene:lowfps)', () => {
   let ctl: MotionControls | null = null;
@@ -139,6 +106,6 @@ describe('С-ФС33: «Продолжить анимацию» после авт
     const resume = src.match(/onResume: \(\) => \{([\s\S]*?)\n {4}\},/)?.[1] ?? '';
     expect(resume).toMatch(/remount\?\.\(\)/);
     expect(resume).not.toMatch(/setPaused/);
-    expect(src).toMatch(/remount = \(\) => \{\s*sceneApi\?\.destroy\?\.\(\);\s*sceneApi = null;\s*drone\.reset\(\);\s*void mount\(/);
+    expect(src).toMatch(/remount = \(\) => \{\s*sceneApi\?\.destroy\?\.\(\);\s*sceneApi = null;\s*sceneFailed\(\);\s*void mount\(/);
   });
 });

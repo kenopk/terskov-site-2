@@ -25,7 +25,7 @@ export function planeTarget(readY: number, g: RouteGeom, settled: boolean): numb
 }
 
 export function initRouteLine(o: { reduced: boolean; ticker: { add(fn: () => void): void } }): void {
-  const route = document.querySelector<HTMLElement>('[data-route]');
+  const route = document.querySelector<HTMLElement>('[data-route-line]');
   const plane = route?.querySelector<SVGElement>('[data-route-plane]');
   if (!route) return;
   const marks = () => [...route.querySelectorAll<HTMLElement>('[data-node]')];

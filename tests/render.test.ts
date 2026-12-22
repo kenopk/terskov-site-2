@@ -2,7 +2,7 @@ import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import { render404, renderPage, renderRobots, renderRootIndex, renderSitemap } from '../src/render/pages.ts';
 import type { RenderContext } from '../src/render/pages.ts';
-import { sampleContent } from './fixtures.ts';
+import { sampleContent, sheetContent } from './fixtures.ts';
 
 const ctx = (over: Partial<RenderContext> = {}): RenderContext => ({
   content: sampleContent(),
@@ -15,27 +15,136 @@ const ctx = (over: Partial<RenderContext> = {}): RenderContext => ({
 
 const parse = (html: string) => new new Window().DOMParser().parseFromString(html, 'text/html');
 
-describe('renderPage: главная', () => {
-  const doc = parse(renderPage(ctx()));
+describe('renderPage: главная (лист v3.1)', () => {
+  const doc = parse(renderPage(ctx({ content: sheetContent() })));
 
-  it('lang, один h1, skip-link ведёт на main', () => {
+  it('lang, один h1 — ФИО в основной надписи, skip-link ведёт на main', () => {
     expect(doc.documentElement.getAttribute('lang')).toBe('ru');
     expect(doc.querySelectorAll('h1')).toHaveLength(1);
-    const skip = doc.querySelector('a.skip-link');
-    expect(skip?.getAttribute('href')).toBe('#main');
+    expect(doc.querySelector('h1')!.textContent).toBe('Терсков Александр Ильич');
+    expect(doc.querySelector('a.skip-link')?.getAttribute('href')).toBe('#main');
     expect(doc.querySelector('main#main')).not.toBeNull();
-    expect(doc.querySelector('header nav')).not.toBeNull();
-    expect(doc.querySelector('footer')).not.toBeNull();
+    expect(doc.querySelector('header.stamp-header')).not.toBeNull();
+    expect(doc.querySelector('footer#contacts')).not.toBeNull();
   });
 
-  it('все секции на месте и подписаны своими заголовками', () => {
-    const ids = [...doc.querySelectorAll('main section')].map((s) => s.id);
-    expect(ids).toEqual(['hero', 'fact70', 'projects', 'skills', 'experience', 'education', 'contacts']);
-    for (const s of doc.querySelectorAll('main section')) {
-      const ref = s.getAttribute('aria-labelledby');
-      expect(ref, s.id).toBeTruthy();
-      expect(doc.getElementById(ref!), s.id).not.toBeNull();
+  it('блоки по п. 9 ТЗ: шапка → Кто → Образование → Опыт → Пет-проекты → подвал, каждый подписан заголовком', () => {
+    const ids = [...doc.querySelectorAll('[data-sheet-block], footer#contacts')].map((s) => s.id);
+    expect(ids).toEqual(['hero', 'education', 'experience', 'projects', 'contacts']);
+    for (const id of ids) {
+      const ref = doc.getElementById(id)!.getAttribute('aria-labelledby');
+      expect(ref, id).toBeTruthy();
+      expect(doc.getElementById(ref!), id).not.toBeNull();
     }
+    // поле подшивки: номера листов 1–5 ведут на блоки
+    expect([...doc.querySelectorAll('.binding a')].map((a) => a.getAttribute('href'))).toEqual(['#hero', '#education', '#experience', '#projects', '#contacts']);
+  });
+
+  it('шапка-визитка: ФИО, каналы связи, без телефона; на 390 — кнопка «Визитка» и лист-диалог', () => {
+    const h = doc.querySelector('header.stamp-header')!;
+    expect(h.textContent).toContain('Терсков');
+    expect(h.querySelector('[data-card-open]')?.getAttribute('aria-controls')).toBe('card-sheet');
+    expect(doc.querySelector('dialog#card-sheet[aria-labelledby]')).not.toBeNull();
+    expect(doc.querySelector('dialog#card-sheet .card-sheet__sheets a[href="#projects"]')).not.toBeNull();
+    expect(doc.body.innerHTML).not.toMatch(/tel:|\+7\s?\d{3}/);
+  });
+
+  it('Блок 1: основная надпись — ФИО, дата рождения 04.09.2006, СПО; технические требования — нумерованный перечень', () => {
+    const stamp = doc.querySelector('#hero .stamp')!;
+    expect(stamp.querySelector('time')?.getAttribute('datetime')).toBe('2006-09-04');
+    expect(stamp.querySelector('time')?.textContent).toBe('04.09.2006');
+    expect(stamp.textContent).toContain('среднее профессиональное');
+    expect(stamp.textContent).toContain('1 / 5');
+    const items = [...doc.querySelectorAll('#hero ol.techreq__list li')];
+    expect(items.map((li) => li.querySelector('.techreq__v')?.textContent)).toEqual(['C, C++', 'EasyEDA']);
+    // орбит, чипов и «висящих» подписей больше нет (О6)
+    expect(doc.querySelector('.skills-orbit, .orbit-tag, .chip')).toBeNull();
+  });
+
+  it('Блоки 2–3: одна линия маршрута на оба блока, «сейчас» — последний узел, второй линии нет (О7–О9)', () => {
+    const routes = doc.querySelectorAll('[data-route-line]');
+    expect(routes).toHaveLength(1);
+    const r = routes[0]!;
+    expect(r.querySelector('#education')).not.toBeNull();
+    expect(r.querySelector('#experience')).not.toBeNull();
+    const nodes = [...r.querySelectorAll('[data-node]')];
+    expect(nodes.at(-1)!.hasAttribute('data-now')).toBe(true);
+    expect(r.querySelectorAll('[data-now]')).toHaveLength(1);
+    // образование раньше опыта, опыт — по хронологии (техник → заведующий)
+    expect(nodes.map((n) => n.querySelector('.node__title')?.textContent)).toEqual(['Колледж', 'Документы об образовании', 'Техник', 'Заведующий']);
+    expect(r.querySelectorAll('[data-route-plane]')).toHaveLength(1);
+    expect(nodes.at(-1)!.querySelector('[data-route-plane]')).not.toBeNull();
+    expect(doc.querySelector('.route__branch, [data-branch]')).toBeNull();
+  });
+
+  it('спецификация документов: разделы ГОСТ 2.106, позиции по порядку, период/дата, без «[УТОЧНИТЬ]»', () => {
+    const d = parse(renderPage(ctx({
+      content: sheetContent(),
+      assets: {
+        scripts: [], styles: [],
+        certificates: Object.fromEntries(['diploma-x', 'dpo-y', 'expert-z'].map((s) => [s, {
+          thumb: { src: `/repo/assets/certificates/${s}-t64.webp`, src2x: `/repo/assets/certificates/${s}-t128.webp`, width: 64, height: 45 },
+          page: { src: `/repo/assets/certificates/${s}-p1.webp`, width: 1400, height: 990 },
+          pdf: `/repo/assets/certificates/${s}.pdf`,
+        }])),
+      },
+    })));
+    const spec = d.querySelector('#education table.spec')!;
+    expect(spec).not.toBeNull();
+    expect([...spec.querySelectorAll('.spec__sec th')].map((th) => th.textContent)).toEqual(['Основное образование', 'Повышение квалификации', 'Экспертная работа и участие']);
+    const rows = [...spec.querySelectorAll('tr[data-cert]')];
+    expect(rows.map((r) => r.querySelector('.spec__pos')?.textContent)).toEqual(['1', '2', '3']);
+    expect(rows.map((r) => r.querySelector('.spec__d')?.textContent)).toEqual(['03.07.2026', '09.2023–12.2023', '—']);
+    expect(rows[1]!.querySelector('.spec__h')?.textContent).toBe('110 ч');
+    expect(rows[0]!.textContent).toContain('Квалификация: техник');
+    expect(rows[0]!.textContent).toContain('Решение ГЭК от 19.06.2026');
+    expect(spec.textContent).not.toContain('УТОЧНИТЬ');
+    // миниатюра: ссылка на страницу (без JS — картинка в новой вкладке), lazy, 1x/2x; PDF — только в данных для лайтбокса
+    const a = rows[0]!.querySelector('a[data-lightbox]')!;
+    expect(a.getAttribute('href')).toBe('/repo/assets/certificates/diploma-x-p1.webp');
+    expect(a.getAttribute('target')).toBe('_blank');
+    expect(a.getAttribute('data-pdf')).toBe('/repo/assets/certificates/diploma-x.pdf');
+    expect(a.hasAttribute('download')).toBe(false);
+    const img = a.querySelector('img')!;
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('srcset')).toContain('2x');
+    expect(rows[2]!.querySelector('img')?.classList.contains('is-portrait')).toBe(true);
+    // номера бланков и рег. номера в текст не выводятся (их нет в данных)
+    expect(spec.textContent).not.toMatch(/№|бланк|рег\./i);
+    // лайтбокс — <dialog> с заголовком, «Открыть PDF» в новой вкладке, без скачивания
+    const lb = d.querySelector('dialog[data-lightbox-dialog]')!;
+    expect(lb.getAttribute('aria-labelledby')).toBe('lb-title');
+    expect(lb.querySelector('a[data-lb-pdf]')?.getAttribute('target')).toBe('_blank');
+    expect(lb.querySelector('[download]')).toBeNull();
+    expect(lb.querySelector('button[data-lb-close]')).not.toBeNull();
+  });
+
+  it('Блок 4: перечень проектов — заголовок и описание в одной таблице (О4), без кнопки «Собрать/разобрать» и разнесённого вида', () => {
+    const t = doc.querySelector('#projects table.plist')!;
+    expect(t.querySelector('thead h2#projects-title')?.textContent).toBe('Пет-проекты');
+    expect(t.querySelector('#fact70')).not.toBeNull();
+    const items = [...t.querySelectorAll('tbody[data-project]')];
+    expect(items.map((x) => x.getAttribute('data-project'))).toEqual(['one-repo', 'many', 'no-repo', 'xss']);
+    expect(items.filter((x) => x.classList.contains('is-sel'))).toHaveLength(1);
+    const btn = items[0]!.querySelector('button[data-project-select]')!;
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+    const html = doc.body.innerHTML;
+    expect(html).not.toMatch(/Собрать|разобрать|Assemble|Explode|exploded|data-closeup|exhibit__still/i);
+    expect(t.querySelector('tfoot a[data-route="projects"]')?.textContent).toContain('Все проекты (4)');
+  });
+
+  it('окно «Вид А»: [data-scene-view] с холстом сцены, слоем выносок и статичным кадром; текст в окне — только выноски', () => {
+    const win = doc.querySelector('aside.view [data-scene-view]')!;
+    expect(win).not.toBeNull();
+    expect(win.querySelector('[data-scene-mount]')).not.toBeNull();
+    expect(win.querySelector('[data-scene-layer]')).not.toBeNull();
+    expect(win.querySelector('[data-drone-slot]')).not.toBeNull();
+    expect(win.querySelector('dl[data-scene-callouts]')).not.toBeNull();
+    expect(win.querySelector('.view__ground')).not.toBeNull();
+    // окно не внутри main: колонка текста и окно — разные элементы сетки
+    expect(doc.querySelector('main [data-scene-view]')).toBeNull();
+    // у каждого проекта в окне — статичный рендер или обложка (без WebGL)
+    expect(win.querySelectorAll('[data-project-still]')).toHaveLength(4);
   });
 
   it('hreflang ru/en/x-default и canonical — абсолютные', () => {
@@ -60,110 +169,47 @@ describe('renderPage: главная', () => {
     expect(doc.querySelector('link[rel=stylesheet]')?.getAttribute('href')).toBe('/repo/static/main.css');
   });
 
-  it('встроенный JSON содержит оба языка и конфиг дрона', () => {
+  it('встроенный JSON: оба языка, конфиг дрона, фон, строки лога, порядок секций', () => {
     const data = JSON.parse(doc.getElementById('site-data')!.textContent!);
     expect(data.dict.ru['site.name']).toBe('Александр');
     expect(data.dict.en['site.name']).toBe('Alexander');
+    expect(data.dict.en['person.birth']).toBe('04.09.2006');
     expect(data.base).toBe('/repo/');
     expect(data.drone.model.src).toBe('assets/models/drone.glb');
+    expect(data.background.mode).toBe('procedural');
+    expect(data.preloader.start).toBe('boot: reset');
+    expect(data.preview).toBe(false);
   });
 
-  it('витрина: секция на каждый featured-проект, ниже — лента всех проектов (R41) и ссылка на страницу', () => {
-    const exhibits = [...doc.querySelectorAll('#projects [data-exhibit]')].map((el) => el.getAttribute('data-exhibit'));
-    expect(exhibits).toEqual(['one-repo', 'many']);
-    const index = [...doc.querySelectorAll('#projects [data-ribbon-track] .ribbon__card')];
-    expect(index.map((li) => li.getAttribute('data-slug'))).toEqual(['one-repo', 'many', 'no-repo', 'xss']);
-    expect(doc.querySelector('#projects a[data-route="projects"]')?.getAttribute('href')).toBe('/repo/ru/projects/');
-    // id без повторов (якоря fact70 ведут на секцию-витрину project-<slug>)
-    const ids = [...doc.querySelectorAll('[id]')].map((e) => e.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(doc.getElementById('project-one-repo')?.hasAttribute('data-exhibit')).toBe(true);
-  });
-
-  it('секция-витрина: заголовок, одна строка-суть, статус, теги, кнопка репозитория, область сцены', () => {
-    const one = doc.querySelector('[data-exhibit="one-repo"]')!;
-    expect(one.getAttribute('aria-labelledby')).toBe('exhibit-one-repo-title');
-    expect(one.querySelector('h3.exhibit__title')?.textContent).toBe('Один');
-    expect(one.querySelector('.exhibit__lead')?.getAttribute('data-i18n')).toBe('project.one-repo.lead');
-    expect(one.querySelector('[data-i18n="status.in-progress"]')).not.toBeNull();
-    expect(one.querySelectorAll('.exhibit__tag').length).toBeGreaterThan(0);
-    const repo = one.querySelector('a.exhibit__repo')!;
-    expect(repo.getAttribute('target')).toBe('_blank');
-    expect(repo.querySelector('[data-i18n="ui.repo"]')).not.toBeNull();
-    expect(one.querySelector('[data-exhibit-stage]')?.getAttribute('aria-hidden')).toBe('true');
-    // R35: без shortTitle крупно — полное название, подзаголовок пуст (скрыт CSS); прогресс — внутри плашки
-    expect(one.querySelector('h3.exhibit__title')?.getAttribute('data-i18n')).toBe('project.one-repo.shortTitle');
-    expect(one.querySelector('.exhibit__subtitle')?.textContent).toBe('');
-    expect(one.querySelector('.plate .exhibit__rail .exhibit__progress')).not.toBeNull();
-    // токены высоты/перекрытия — переменными на секции витрины, не на каждой статье
-    expect(one.hasAttribute('style')).toBe(false);
-    expect(doc.getElementById('projects')?.getAttribute('style')).toMatch(/--exhibit-h-wide:\d+;--exhibit-overlap-wide:\d+;--exhibit-h-stacked:\d+/);
-    // shortTitle: крупно короткое, мелко — продолжение полного названия без повтора (N8; и в словаре обоих языков)
-    const content = sampleContent();
-    content.projects[0]!.shortTitle = { ru: 'Один', en: 'One' };
-    content.projects[0]!.title = { ru: 'Один — проект для проверки', en: 'One, a test project' };
-    const d = parse(renderPage(ctx({ content })));
-    const ex = d.querySelector('[data-exhibit="one-repo"]')!;
-    expect(ex.querySelector('h3.exhibit__title')?.textContent).toBe('Один');
-    expect(ex.querySelector('.exhibit__subtitle')?.textContent).toBe('Проект для проверки');
-    const dict = JSON.parse(d.getElementById('site-data')!.textContent!).dict;
-    expect(dict.en['project.one-repo.shortTitle']).toBe('One');
-    expect(dict.en['project.one-repo.titleSub']).toBe('A test project');
-    // несколько ссылок — по кнопке на каждую
-    expect(doc.querySelectorAll('[data-exhibit="many"] a.exhibit__repo')).toHaveLength(3);
-  });
-
-  it('витрина: модель и запасные кадры из сборки — img lazy с размерами, подпись «Модель временная»', () => {
-    const content = sampleContent();
-    content.projects[0]!.media = {
-      model: { file: 'assets/models/projects/one-repo/model.glb', path: 'assets/models/projects/one-repo/model.glb' },
-      temporary: true,
-      renders: { hero: { file: 'a', path: 'a' }, exploded: { file: 'b', path: 'b' }, action: { file: 'c', path: 'c' } },
-    };
-    const d = parse(renderPage(ctx({
-      content,
-      assets: {
-        scripts: [], styles: [],
-        exhibits: { 'one-repo': { model: 'assets/models/projects/one-repo/model.glb', temporary: true, hero: { src: '/repo/h.webp', width: 1200, height: 800 }, exploded: { src: '/repo/e.webp', width: 1200, height: 800 }, action: { src: '/repo/x.webp', width: 1200, height: 800 } } },
-      },
-    })));
-    const one = d.querySelector('[data-exhibit="one-repo"]')!;
-    expect(one.getAttribute('data-model-state')).toBe('pending');
-    const imgs = [...one.querySelectorAll('img[data-exhibit-still]')];
-    expect(imgs.map((i) => i.getAttribute('data-exhibit-still'))).toEqual(['hero', 'exploded', 'action']);
-    // N6: адрес не в src — грузится, только когда страница подставит кадр (сцена 'failed' / без сцены)
-    expect(imgs.map((i) => [i.getAttribute('src'), i.getAttribute('data-src')])).toEqual([[null, '/repo/h.webp'], [null, '/repo/e.webp'], [null, '/repo/x.webp']]);
-    expect(one.querySelector('noscript')?.innerHTML).toContain('src="/repo/h.webp"');
-    for (const img of imgs) {
-      expect(img.getAttribute('loading')).toBe('lazy');
-      expect(img.getAttribute('width')).toBe('1200');
-      expect(img.getAttribute('height')).toBe('800');
-    }
-    expect(one.querySelector('[data-i18n="ui.droneTemporary"]')).not.toBeNull();
-    const data = JSON.parse(d.getElementById('site-data')!.textContent!);
-    expect(data.showcase).toEqual([
-      { slug: 'one-repo', model: 'assets/models/projects/one-repo/model.glb', temporary: true },
-      { slug: 'many', model: null, temporary: true },
-    ]);
-    // без модели — заглушка, без подписи
-    expect(d.querySelector('[data-exhibit="many"] .exhibit__placeholder')).not.toBeNull();
-    expect(d.querySelector('[data-exhibit="many"]')?.getAttribute('data-model-state')).toBe('none');
-  });
-
-  it('управление движением (R31): «Включить анимацию» и «Пауза анимации», скрыты без JS', () => {
-    const box = doc.querySelector('[data-motion-ctl]')!;
+  it('управление движением (R31): «Включить анимацию» и «Пауза анимации» под окном, скрыты без JS', () => {
+    const box = doc.querySelector('.view [data-motion-ctl]')!;
     expect(box.hasAttribute('hidden')).toBe(true);
     expect(box.querySelector('button[data-motion-enable] [data-i18n="ui.motionEnable"]')).not.toBeNull();
     expect(box.querySelector('button[data-motion-pause]')?.getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('навыки — короткими тегами, обязанности — строками', () => {
-    const content = sampleContent();
-    const sk = content.site.sections.find((x) => x.id === 'skills')!;
-    sk.groups = [{ label: { ru: 'Языки', en: 'Languages' }, value: { ru: 'C, C++, ассемблер', en: 'C, C++, assembly' } }];
-    const d = parse(renderPage(ctx({ content })));
-    expect([...d.querySelectorAll('#skills .chip')].map((c) => c.textContent)).toEqual(['C', 'C++', 'ассемблер']);
-    expect(d.querySelector('#skills .chip')?.getAttribute('data-i18n')).toBe('section.skills.groups.0.part.0');
+  it('стрелки — inline-SVG с aria-hidden', () => {
+    const svgs = [...doc.querySelectorAll('svg.arrow')];
+    expect(svgs.length).toBeGreaterThan(3);
+    for (const s of svgs) expect(s.getAttribute('aria-hidden')).toBe('true');
+    expect(doc.body.textContent).not.toMatch(/[↗↓↑]/);
+  });
+
+  it('палитра по времени суток: ранний скрипт в <head> до стилей ставит класс theme-*, без prefers-color-scheme', () => {
+    const scripts = [...doc.head.querySelectorAll('script:not([type])')];
+    const boot = scripts[0]!.textContent!;
+    expect(boot).toContain('theme-');
+    expect(boot).toContain('getHours');
+    expect(boot).not.toContain('prefers-color-scheme');
+    const html = renderPage(ctx({ content: sheetContent() }));
+    expect(html.indexOf('theme-')).toBeLessThan(html.indexOf('rel="stylesheet"'));
+  });
+
+  it('EN: подписи листа и основной надписи по-английски, без «[УТОЧНИТЬ]»', () => {
+    const d = parse(renderPage(ctx({ content: sheetContent(), lang: 'en' })));
+    expect(d.querySelector('h1')!.textContent).toBe('Terskov Aleksandr Ilyich');
+    expect(d.querySelector('#projects-title')!.textContent).toBe('Pet projects');
+    expect(d.querySelector('main')!.textContent).not.toMatch(/УТОЧНИТЬ|[а-яё]{4,}/i);
   });
 
   it('пользовательский текст экранируется', () => {
@@ -175,49 +221,9 @@ describe('renderPage: главная', () => {
   });
 });
 
-describe('главная v3: первый экран, выноски, плашки', () => {
-  it('выноски — один dl в figure героя; значение-заглушка по языку (Ф5)', () => {
-    for (const lang of ['ru', 'en'] as const) {
-      const content = sampleContent();
-      const doc = parse(renderPage(ctx({ content, lang })));
-      const dl = doc.querySelector('#hero figure dl[data-scene-callouts]')!;
-      expect(dl).not.toBeNull();
-      const value = dl.querySelector('.callout__value')!;
-      expect(value.textContent).toBe(content.site.ui.calloutPending[lang]);
-      expect(value.getAttribute('aria-hidden')).toBe('true');
-      expect(dl.querySelector('.visually-hidden[data-i18n="ui.calloutPendingSr"]')).not.toBeNull();
-      if (lang === 'en') expect(doc.querySelector('main')!.textContent).not.toContain('[УТОЧНИТЬ]');
-    }
-  });
-
-  it('стрелки — inline-SVG с aria-hidden (в Commissioner нет глифов)', () => {
-    const doc = parse(renderPage(ctx()));
-    const svgs = [...doc.querySelectorAll('svg.arrow')];
-    expect(svgs.length).toBeGreaterThan(3);
-    for (const s of svgs) expect(s.getAttribute('aria-hidden')).toBe('true');
-    expect(doc.body.textContent).not.toMatch(/[↗↓↑]/);
-  });
-
-  it('секции на плашках, стороны чередуются (R9)', () => {
-    const doc = parse(renderPage(ctx()));
-    const side = (id: string) => doc.querySelector(`#${id}`)?.getAttribute('data-text');
-    // R45: навыки — дрон в центре орбит, заголовок слева (исключение из чередования)
-    expect([side('fact70'), side('skills'), side('experience'), side('education'), side('contacts')]).toEqual(['left', 'left', 'left', 'right', 'center']);
-    expect(doc.querySelectorAll('main .plate .plate__bg[aria-hidden="true"]').length).toBeGreaterThanOrEqual(7);
-  });
-
-  it('встроенные данные: фон, строки лога, порядок секций', () => {
-    const doc = parse(renderPage(ctx()));
-    const data = JSON.parse(doc.getElementById('site-data')!.textContent!);
-    expect(data.background.mode).toBe('procedural');
-    expect(data.preloader.start).toBe('boot: reset');
-    expect(data.sections[0]).toBe('hero');
-    expect(data.preview).toBe(false);
-  });
-});
-
 describe('превью-сборка (артефакт)', () => {
   const html = renderPage(ctx({
+    content: sheetContent(),
     preview: true,
     config: { base: './', siteUrl: './' },
     assets: { scripts: ['./static/main.js'], styles: ['./static/main.css'], poster: { src: './assets/images/sky/sky-1920.webp' } },
@@ -227,11 +233,12 @@ describe('превью-сборка (артефакт)', () => {
   it('нет canonical/hreflang и PDF, есть claude:search', () => {
     expect(doc.querySelector('link[rel=canonical]')).toBeNull();
     expect(doc.querySelector('a[download]')).toBeNull();
+    expect(doc.querySelector('a[data-lb-pdf]')).toBeNull();
     expect(doc.querySelector('meta[name="claude:search"]')).not.toBeNull();
   });
 
   it('язык — кнопки внутри страницы, без ссылок на /ru/ /en/', () => {
-    const sw = [...doc.querySelectorAll('[data-lang-switch]')];
+    const sw = [...doc.querySelectorAll('header [data-lang-switch]')];
     expect(sw.map((b) => b.tagName)).toEqual(['BUTTON', 'BUTTON']);
     expect(sw[0]!.getAttribute('aria-pressed')).toBe('true');
     expect(doc.querySelector('a[data-route]')).toBeNull();
@@ -243,9 +250,9 @@ describe('превью-сборка (артефакт)', () => {
     for (const u of refs) expect(u, u).toMatch(/^\.\//);
   });
 
-  it('все проекты — лента на месте (заголовок без ссылки); «Авторы» — панель в подвале', () => {
-    expect(doc.querySelectorAll('.ribbon__card').length).toBe(4);
-    expect(doc.querySelector('.showcase__index-title a')).toBeNull();
+  it('все проекты — в перечне на главной (без ссылки на страницу); «Авторы» — панель в подвале', () => {
+    expect(doc.querySelectorAll('tbody[data-project]').length).toBe(4);
+    expect(doc.querySelector('.plist tfoot')).toBeNull();
     expect(doc.querySelector('#credits-panel')).not.toBeNull();
     expect(doc.querySelector('button[aria-controls="credits-panel"]')).not.toBeNull();
   });

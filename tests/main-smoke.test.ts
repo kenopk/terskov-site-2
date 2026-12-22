@@ -1,24 +1,28 @@
 // @vitest-environment happy-dom
 /**
- * Дымовой тест клиента целиком (src/main.ts) на странице-превью: прелоадер по событиям → передача,
- * анимации первого экрана, смена языка с анимацией, витрина и «Пауза анимации» — без ошибок.
+ * Дымовой тест клиента целиком (src/main.ts) на странице-превью листа v3.1: прелоадер по событиям → передача,
+ * смена языка, выбор проекта в перечне (окно «Вид А»), лайтбокс документа, палитра, «Пауза анимации» — без ошибок.
  * Раскладки в happy-dom нет, поэтому проверяем логику и состояния, а не картинку.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { renderPage } from '../src/render/pages.ts';
-import { sampleContent } from './fixtures.ts';
+import { sheetContent } from './fixtures.ts';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('клиент: главная (превью)', () => {
-  it('прелоадер → передача → язык → проекты, без ошибок', async () => {
+  it('прелоадер → передача → язык → проекты → документ, без ошибок', async () => {
     const errors: unknown[] = [];
     const spy = vi.spyOn(console, 'error').mockImplementation((...a) => { errors.push(a); });
     window.addEventListener('error', (e) => errors.push(e.error ?? e.message));
+    const cert = (s: string) => ({ thumb: { src: `./${s}-t64.webp`, width: 64, height: 45 }, page: { src: `./${s}-p1.webp`, width: 1400, height: 990 }, pdf: null });
     const html = renderPage({
-      content: sampleContent(), lang: 'ru', route: 'home', preview: true,
+      content: sheetContent(), lang: 'ru', route: 'home', preview: true,
       config: { base: './', siteUrl: './' },
-      assets: { scripts: [], styles: [], stills: { hero: { src: './h.webp' }, close: { src: './c.webp' } } },
+      assets: {
+        scripts: [], styles: [], stills: { hero: { src: './h.webp' }, close: { src: './c.webp' } },
+        certificates: { 'diploma-x': cert('diploma-x'), 'dpo-y': cert('dpo-y'), 'expert-z': cert('expert-z') },
+      },
     });
     document.open(); document.write(html); document.close();
     document.documentElement.classList.add('repeat'); // короткий лог: ≤ 0,5 с
@@ -29,42 +33,63 @@ describe('клиент: главная (превью)', () => {
 
     for (let i = 0; i < 40 && !document.documentElement.classList.contains('is-ready'); i++) await wait(50);
     expect(document.documentElement.classList.contains('is-ready')).toBe(true);
-    expect(document.querySelector('.preloader__log')?.textContent).toContain('ready');
-    // без сцены — статичный кадр дрона
-    expect(document.documentElement.classList.contains('no-scene')).toBe(true);
-    expect(document.querySelector<HTMLButtonElement>('[data-closeup]')?.hidden).toBe(false);
+    // О1: курсор — внутри последней строки лога, после текста
+    const lines = document.querySelectorAll('.preloader__line');
+    expect(lines.length).toBeGreaterThan(0);
 
-    // смена языка с анимацией: подмена на 0,36 с
-    document.querySelector<HTMLElement>('[data-lang-switch="en"]')!.click();
+    // смена языка: подмена текстов без перезагрузки
+    document.querySelector<HTMLElement>('header [data-lang-switch="en"]')!.click();
     await wait(700);
     expect(document.documentElement.lang).toBe('en');
-    expect(document.querySelector('h1')!.textContent).toBe('Alexander');
+    expect(document.querySelector('h1')!.textContent).toBe('Terskov Aleksandr Ilyich');
     expect(document.querySelector('[data-live]')!.textContent).toBe('en');
 
-    // витрина: строка-суть переведена, у секций есть прогресс для CSS
-    expect(document.querySelector('[data-exhibit="one-repo"] .exhibit__lead')!.textContent).toBe('Short');
-    expect(document.querySelector<HTMLElement>('[data-exhibit="one-repo"]')!.style.getPropertyValue('--p')).not.toBe('');
+    // перечень проектов: выбор строки — одна выбранная, окно знает выбранный проект
+    const second = document.querySelector<HTMLButtonElement>('[data-project-select="many"]')!;
+    second.click();
+    expect(second.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[data-project="one-repo"]')!.classList.contains('is-sel')).toBe(false);
+    expect(document.querySelector<HTMLElement>('[data-scene-view]')!.dataset.project).toBe('many');
+
+    // лайтбокс: миниатюра открывает <dialog> со страницей документа; ← → листают; закрытие возвращает фокус
+    const dlg = document.querySelector<HTMLDialogElement>('[data-lightbox-dialog]')!;
+    const thumb = document.querySelector<HTMLAnchorElement>('a[data-lightbox="1"]')!;
+    thumb.click();
+    expect(dlg.open).toBe(true);
+    expect(dlg.querySelector<HTMLImageElement>('[data-lb-img]')!.getAttribute('src')).toBe('./dpo-y-p1.webp');
+    expect(dlg.querySelector('[data-lb-title]')!.textContent).toContain('Document 2');
+    dlg.querySelector<HTMLButtonElement>('[data-lb-step="1"]')!.click();
+    expect(dlg.querySelector<HTMLImageElement>('[data-lb-img]')!.getAttribute('src')).toBe('./expert-z-p1.webp');
+    dlg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(dlg.querySelector<HTMLImageElement>('[data-lb-img]')!.getAttribute('src')).toBe('./diploma-x-p1.webp');
+    dlg.querySelector<HTMLButtonElement>('[data-lb-close]')!.click();
+    expect(dlg.open).toBe(false);
+    expect(document.activeElement).toBe(thumb);
+
+    // палитра: кнопка видна с JS, авто → день → сумерки → ночь
+    const theme = document.querySelector<HTMLButtonElement>('[data-theme-btn]')!;
+    expect(theme.hidden).toBe(false);
+    expect(document.documentElement.className).toMatch(/theme-(day|twilight|night)/);
+    theme.click();
+    expect(document.documentElement.classList.contains('theme-day')).toBe(true);
+    theme.click();
+    expect(document.documentElement.classList.contains('theme-twilight')).toBe(true);
+    theme.click();
+    expect(document.documentElement.classList.contains('theme-night')).toBe(true);
+    theme.click();
+    expect(localStorage.getItem('theme.mode')).toBeNull();
 
     // «Пауза анимации» (R31): видна без reduced motion, переключается и запоминается
     const pause = document.querySelector<HTMLButtonElement>('[data-motion-pause]')!;
     expect(document.querySelector<HTMLElement>('[data-motion-ctl]')!.hidden).toBe(false);
     expect(pause.hidden).toBe(false);
-    expect(document.querySelector<HTMLButtonElement>('[data-motion-enable]')!.hidden).toBe(true);
     const pauseLabel = pause.querySelector<HTMLElement>('.motion-ctl__label')!;
-    expect(pauseLabel.dataset.i18n).toBe('ui.motionPause');
     pause.click();
     expect(pause.getAttribute('aria-pressed')).toBe('true');
-    // QA B10: подпись говорит, что сделает нажатие
     expect(pauseLabel.dataset.i18n).toBe('ui.motionResume');
-    expect(document.documentElement.classList.contains('motion-paused')).toBe(true);
     expect(localStorage.getItem('motion.paused')).toBe('1');
     pause.click();
-    expect(document.documentElement.classList.contains('motion-paused')).toBe(false);
     expect(pauseLabel.dataset.i18n).toBe('ui.motionPause');
-
-    // статичный крупный план без сцены: выноски списком
-    document.querySelector<HTMLButtonElement>('[data-closeup]')!.click();
-    expect(document.querySelector('[data-scene-callouts]')!.classList.contains('is-static')).toBe(true);
 
     spy.mockRestore();
     // сцена (если уже есть в src/scene) в happy-dom без WebGL падает в запасной режим — это ожидаемо

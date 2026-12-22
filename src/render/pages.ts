@@ -629,7 +629,7 @@ function routeSheets(c: RenderContext, t: T): string {
     return isDocs ? docsNode(c, t, i) : routeNode(c, t, 'education', i);
   }).join('\n');
   const org = exp.org ? tx(t, 'section.experience.org', 'p', { class: 'label sheet-block__org' }) : '';
-  return `<div class="route" data-route>
+  return `<div class="route" data-route-line>
 <section id="education" class="sheet-block" aria-labelledby="education-title" data-section="education" data-sheet-block="education">
 ${sheetNum(t, 2)}
 ${tx(t, 'section.education.title', 'h2', { id: 'education-title', class: 'h2' })}
