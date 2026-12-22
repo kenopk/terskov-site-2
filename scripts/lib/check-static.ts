@@ -2,7 +2,7 @@
  * Проверка сборки-превью для артефакта claude.ai (и вообще «самодостаточной» статики):
  *  - каждая ссылка на файл в HTML (src, href, data-src — отложенные кадры витрины, srcset, imagesrcset) и в CSS (url()) — относительная и файл существует;
  *  - нет абсолютных путей («/…») и внешних адресов, кроме разрешённых ссылок-переходов
- *    (github.com, gitflic.ru, t.me, mailto:) — они только в <a href>;
+ *    (github.com, gitflic.ru, t.me, bitbucket.org — исходник шрифта OpenGost, mailto:) — они только в <a href>;
  *  - в JS нет загрузок с внешних адресов (import()/fetch/new URL с http(s)) и абсолютных путей к своим файлам;
  *  - нет AVIF (claude.ai не проверяет AVIF), нет service worker.
  */
@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, relative } from 'node:path';
 
 // gsap.com — ссылка на текст лицензии GSAP в «Авторах» (заявка Л3), только переход
-export const LINK_HOSTS = ['github.com', 'gitflic.ru', 't.me', 'gsap.com'];
+export const LINK_HOSTS = ['github.com', 'gitflic.ru', 't.me', 'gsap.com', 'bitbucket.org'];
 
 export interface CheckReport {
   problems: string[];
