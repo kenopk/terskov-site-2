@@ -403,7 +403,7 @@ ${tx(t, 'ui.preloaderSkip', 'button', { type: 'button', class: 'preloader__skip 
  */
 function motionControls(t: T): string {
   return `<div class="motion-ctl" data-motion-ctl hidden>
-<button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__enable', 'data-motion-enable': true, hidden: true })}>${motionIcon('play')}${tx(t, 'ui.motionEnable')}</button>
+<button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__enable', 'data-motion-enable': true, hidden: true })}>${motionIcon('play')}${tx(t, 'ui.motionEnable', 'span', { class: 'motion-ctl__label' })}</button>
 <button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__pause', 'data-motion-pause': true, 'aria-pressed': 'false', hidden: true })}>${motionIcon('pause')}${motionIcon('play')}${tx(t, 'ui.motionPause', 'span', { class: 'motion-ctl__label' })}</button>
 </div>`;
 }

@@ -394,14 +394,22 @@ h1, h2, h3, h4 { font-weight: 400; }
 
 @media (max-width: 1023.98px) {
   .view { position: sticky; top: var(--header-h); z-index: 20; margin: 0 calc(-1 * var(--s3)); padding: 4px var(--s3) 8px; background: var(--paper); border-bottom: var(--lt) solid var(--ink-2); }
-  .view__box { position: relative; top: 0; margin-top: 0; }
-  .view__cap { height: 20px; }
+  /* В5: кнопки движения — в строке обозначения вида над окном (рамка окна), не поверх кадра и дрона */
+  .view__box { position: relative; top: 0; margin-top: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s2); align-items: center; }
+  .view__cap { grid-column: 1; grid-row: 1; height: 24px; min-width: 0; white-space: nowrap; overflow: hidden; }
   .view__cap .view__arrow { display: none; }
-  .view__win { height: var(--view-h); min-height: 0; }
+  .view__win { grid-column: 1 / -1; grid-row: 2; height: var(--view-h); min-height: 0; }
   .view__ground { height: 40%; }
-  .motion-ctl { position: absolute; left: 6px; bottom: 14px; z-index: 7; margin: 0; }
+  .motion-ctl { grid-column: 2; grid-row: 1; position: static; margin: 0; }
+  .motion-ctl__btn { min-height: 24px; padding: 0 var(--s2); }
   .view__alt { bottom: 6px; right: 6px; }
   .view__grid { background-size: 20px 20px; }
+}
+
+@media (max-width: 559.98px) {
+  /* В5: на узком экране — только значок; подпись остаётся доступным именем кнопки */
+  .motion-ctl__btn { width: 28px; padding: 0; justify-content: center; }
+  .motion-ctl__label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
 /* ---------- лист 1: основная надпись и технические требования ---------- */

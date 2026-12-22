@@ -188,6 +188,41 @@ describe('renderPage: главная (лист v3.1)', () => {
     expect(box.querySelector('button[data-motion-pause]')?.getAttribute('aria-pressed')).toBe('false');
   });
 
+  it('В5: кнопки движения вне кадра «Вида А» (не внутри окна сцены); у обеих кнопок подпись — доступное имя', () => {
+    const box = doc.querySelector('.view [data-motion-ctl]')!;
+    expect(box.closest('[data-scene-view]')).toBeNull();
+    expect(box.parentElement?.matches('[data-view-box]')).toBe(true);
+    for (const b of box.querySelectorAll('button')) expect(b.querySelector('.motion-ctl__label')?.textContent?.trim()).toBeTruthy();
+  });
+
+  it('В5, CSS 390–1023: кнопки движения в строке обозначения вида над окном, не position: absolute поверх кадра', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync('src/styles/main.css', 'utf8');
+    const media = (q: string) => {
+      const i = css.indexOf(`@media (${q}) {\n  .view {`) >= 0 ? css.indexOf(`@media (${q}) {\n  .view {`) : css.indexOf(`@media (${q}) {\n  /* В5`);
+      expect(i).toBeGreaterThanOrEqual(0);
+      let depth = 0;
+      for (let j = css.indexOf('{', i); j < css.length; j++) {
+        if (css[j] === '{') depth++;
+        else if (css[j] === '}' && --depth === 0) return css.slice(i, j + 1);
+      }
+      return '';
+    };
+    const tablet = media('max-width: 1023.98px');
+    const rule = (sel: string) => tablet.match(new RegExp(`\\n\\s*${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+    expect(rule('.motion-ctl')).not.toMatch(/position:\s*absolute/);
+    expect(rule('.motion-ctl')).toMatch(/grid-row:\s*1/);
+    expect(rule('.view__cap')).toMatch(/grid-row:\s*1/);
+    expect(rule('.view__win')).toMatch(/grid-row:\s*2/);
+    expect(rule('.view__box')).toMatch(/display:\s*grid/);
+    // кнопка не ниже 24 px (цель касания)
+    expect(rule('.motion-ctl__btn')).toMatch(/min-height:\s*24px/);
+    // < 560: только значок, подпись скрыта визуально (не display: none — остаётся именем кнопки)
+    const narrow = media('max-width: 559.98px');
+    expect(narrow).toMatch(/\.motion-ctl__label\s*\{[^}]*clip-path:\s*inset\(50%\)/);
+    expect(narrow).not.toMatch(/\.motion-ctl__label\s*\{[^}]*display:\s*none/);
+  });
+
   it('стрелки — inline-SVG с aria-hidden', () => {
     const svgs = [...doc.querySelectorAll('svg.arrow')];
     expect(svgs.length).toBeGreaterThan(3);
