@@ -47,7 +47,8 @@ const now = () => performance.now() / 1000;
 export const fill = (s: string, vars: Record<string, string | number>) => s
   .replace(/,?\s*\{(\w+)\}\s*(KB|КБ|%)/g, (m, k: string) => (vars[k] === undefined || vars[k] === '' ? '' : m))
   .replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
-const stamp = () => `[${String(Math.round(performance.now())).padStart(4, ' ')} ms] `;
+/** Метка [мс]: внутри — неразрывные пробелы, чтобы перенос строки (В2) не разрывал её */
+const stamp = () => `[${String(Math.round(performance.now())).padStart(4, '\u00a0')}\u00a0ms] `;
 const wait = (s: number) => new Promise<void>((r) => window.setTimeout(r, s * 1000));
 
 export function startPreloader(o: PreloaderOptions): Preloader {
@@ -57,6 +58,8 @@ export function startPreloader(o: PreloaderOptions): Preloader {
   const skipBtn = o.root.querySelector<HTMLButtonElement>('[data-preloader-skip]');
   const cursor = document.createElement('span');
   cursor.className = 'preloader__cursor';
+  // В2: неразрывный пробел — курсор переносится вместе с последним словом, а не один на новую строку
+  cursor.textContent = '\u00a0';
 
   const queue: string[] = [];
   const seen = new Set<PreloaderEvent>();
@@ -83,8 +86,8 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     if (pct) pct.textContent = `${Math.round(f * 100)}\u00a0%`;
   };
 
-  // О1 (v3.1): строка лога — одна строка без переноса и обрезки (white-space: pre, ширина по длинной строке);
-  // курсор — внутри текущей строки, сразу после текста; старые строки уходят вверх
+  // О1/В2 (v3.1): строка лога не обрезается — длинная переносится по словам внутри панели (white-space: pre-wrap);
+  // курсор — внутри текущей строки, сразу после текста (в конце последней строки переноса); старые строки уходят вверх
   const follow = () => { log.scrollTop = log.scrollHeight; };
   /** Строка: <span.preloader__line><span.preloader__text>текст</span><курсор></span> */
   const newLine = () => {

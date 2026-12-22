@@ -606,7 +606,7 @@ td.spec__doc { padding: 6px var(--s2); }
   .lightbox__close { margin-left: auto; }
 }
 
-/* ---------- лоадер (О1): лог в одну строку, курсор в конце строки ---------- */
+/* ---------- лоадер (О1, В2): длинная строка переносится по словам внутри панели, курсор в конце последней строки ---------- */
 .preloader { display: none; }
 .js .preloader:not([hidden]) {
   position: fixed; inset: 0; z-index: 90;
@@ -622,10 +622,12 @@ td.spec__doc { padding: 6px var(--s2); }
   overflow: hidden;
   font: var(--fs-label)/1.5 var(--gost-a);
   color: var(--ink);
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
-.preloader__line { display: block; min-width: max-content; }
-.preloader__cursor { display: inline-block; width: 0.55em; height: 1em; margin-left: 2px; vertical-align: -0.12em; background: var(--ink); animation: caret 1s steps(1) infinite; }
+.preloader__line { display: block; max-width: 100%; }
+/* курсор — строчный блок с неразрывным пробелом: не отрывается от последнего слова при переносе */
+.preloader__cursor { display: inline; padding-right: 0.25em; margin-left: 2px; background: var(--ink); animation: caret 1s steps(1) infinite; }
 .preloader__cursor.is-solid { animation: none; }
 @keyframes caret { 50% { opacity: 0; } }
 .preloader__runway { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s3); }
