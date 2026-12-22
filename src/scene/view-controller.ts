@@ -5,7 +5,6 @@
  * модель проекта — в центре окна (на телефоне — постер страницы в той же области). Прокрутку сцена не трогает.
  * Чистая логика — core/flight.ts, core/sky-mode.ts; мир — webgl/view-world.ts; рендерер — webgl/view-stage.ts.
  */
-import { color as designColor } from '../../design-tokens.json';
 import { drone as droneTokens, performance as perfTokens } from '../../motion-tokens.json';
 import type { DroneState, SceneApi, SceneContext } from '../client/scene-contract.ts';
 import { damp } from './core/attitude.ts';
@@ -58,6 +57,8 @@ export const VIEW_DPR_MAX = { desktop: 1.5, lite: 1.25 } as const;
 const LOW_FPS = 24;
 const LOW_FPS_LITE = 20;
 const ALT0 = 1.6;
+/** Акцент дрона в окне — «красный карандаш» листа (концепт v3.1 §4.4), а не оранжевый signal прежнего неба. */
+const DRONE_ACCENT = '#C23B17';
 
 /** Старое имя секции страницы → блок окна (если страница ещё не размечает data-scene-block). */
 const SECTION_TO_BLOCK: Record<string, BlockId> = { hero: 'who', skills: 'who', education: 'education', experience: 'experience', projects: 'projects', contacts: 'footer' };
@@ -303,7 +304,7 @@ export class ViewController {
     ctx.report.event('model_start');
     this.status.patch({ drone: 'loading' });
     this.stage.world
-      .loadDrone(ctx.assetUrl(cfg.src), cfg, designColor.signal, (f, kb) => ctx.report.progress(f, kb))
+      .loadDrone(ctx.assetUrl(cfg.src), cfg, DRONE_ACCENT, (f, kb) => ctx.report.progress(f, kb))
       .then(() => {
         if (this.dead) return;
         ctx.report.progress(1);
