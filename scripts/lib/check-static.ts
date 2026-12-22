@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, relative } from 'node:path';
 
 // gsap.com — ссылка на текст лицензии GSAP в «Авторах» (заявка Л3), только переход
-export const LINK_HOSTS = ['github.com', 'gitflic.ru', 't.me', 'gsap.com', 'bitbucket.org'];
+export const LINK_HOSTS = ['github.com', 'gitflic.ru', 't.me', 'gsap.com'];
 
 export interface CheckReport {
   problems: string[];

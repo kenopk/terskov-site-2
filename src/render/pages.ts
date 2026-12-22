@@ -11,26 +11,24 @@
  *   data-href-tpl="/resume-{lang}.pdf" — href по шаблону
  *   data-lang-switch="en"              — переключатель языка (ссылка или, в превью, кнопка)
  *
- * v3.1 (docs/tz-v3/concept-v3.1.md): весь сайт — один лист конструкторского документа. Непрозрачная бумага, рамка
- * с полем подшивки (номера листов 1–5 — навигация), шапка-визитка, основная надпись, спецификация документов,
- * одна линия маршрута «образование → практика», перечень проектов. 3D — только внутри окна «Вид А»
- * ([data-scene-view]: sticky, колонки 7–12 на ПК, полоса 200 px под шапкой на телефоне); текст в окно не заходит.
- * Без blur, теней, свечений, скосов и градиентов в интерфейсе.
+ * Слои v3 (концепт разд. 19, R24/R25): фиксированное небо (.sky: постер/градиент + холст сцены),
+ * поверх — прозрачная страница с полупрозрачными размытыми плашками (.plate).
  *
  * Превью (preview: true) — одна страница для артефакта claude.ai: все пути относительные (base './'),
- * язык меняется только внутри страницы, «Авторы» раскрываются на месте, без PDF.
+ * язык меняется только внутри страницы, «Все проекты» и «Авторы» раскрываются на месте, без PDF.
  */
 import type { Content } from '../content/content.ts';
 import { type Project, ribbonOrder } from '../content/projects.ts';
-import { type Certificate, LANGS, type Lang, type PreloaderEvent, type SectionId } from '../content/schema.ts';
+import { LANGS, type Lang, type PreloaderEvent, type Section, type SectionId } from '../content/schema.ts';
 import { LANG_META, LANG_STORAGE_KEY, otherLang } from '../shared/langs.ts';
 import { detectLang } from '../shared/lang.ts';
-import { SHEET_IDS, type SheetId } from '../shared/flight.ts';
-import { THEME_RECHECK_MS, THEME_STORAGE_KEY, themeAt } from '../shared/theme.ts';
+import { NAV_SECTIONS, SECTION_LAYOUT, SHOWCASE_INDEX_OVERLAP_SVH, SHOWCASE_LAYOUT } from '../shared/layout.ts';
+import { SKILLS_BOX, SKILLS_CENTER, SKILLS_ORBITS, type SkillNode, ellipseLength, ellipsePath, layoutSkillNodes } from '../shared/lower-layout.ts';
 import { ROUTES, type Route, routePath } from '../shared/routes.ts';
 import { type Dictionaries, buildDictionaries, translator } from './dictionary.ts';
 import { attrs, esc, jsonForScript } from './html.ts';
 import { arrow, motionIcon } from './icons.ts';
+import { splitPair } from '../shared/text.ts';
 
 export interface ImageRef {
   src: string;
@@ -42,28 +40,30 @@ export interface ImageRef {
   portrait?: string;
 }
 
-/** Модель и статичный рендер одного проекта (готовит сборка: scripts/lib/project-media.ts). */
+/** Модель и запасные кадры одного проекта витрины (готовит сборка: scripts/lib/project-media.ts). */
 export interface ExhibitAssets {
   /** Путь модели от корня сайта (без base; в превью — *.gltf.json) или null — файла нет */
   model: string | null;
   temporary: boolean;
-  /** Устаревшие кадры витрины v2 (не выводятся) */
+  /** Запасные кадры: общий вид, разнесённый вид и (у моделей с «действием», С-ФС12) кадр действия (WebP с размерами) */
   hero?: ImageRef;
   exploded?: ImageRef;
   action?: ImageRef;
-  /** Статичный рендер общего вида: render-hero → WebP 640/960 (srcset) — окно «Вид А» без WebGL */
+  /** Обложка ленты «Все проекты» (R41): render-hero → WebP 640/960 (srcset) */
   ribbon?: ImageRef;
 }
 
-/** Файлы документа об образовании на сайте (сборка: scripts/lib/certificates.ts). */
-export interface CertificateAssets {
-  /** Миниатюра 64 px и 128 px (DPR 2) */
-  thumb: ImageRef & { src2x?: string };
-  /** Страница для просмотра в лайтбоксе (WebP) */
-  page: ImageRef;
-  /** PDF (полная сборка) или null (превью — без PDF) */
-  pdf: string | null;
-}
+/** Высота секции-витрины проекта в широком окне (svh); все токены витрины — SHOWCASE_LAYOUT (src/shared/layout.ts). */
+export const EXHIBIT_HEIGHT_SVH = SHOWCASE_LAYOUT.wide.heightSvh;
+
+/** CSS-переменные витрины из токенов (на section.showcase): CSS выбирает набор по SHOWCASE_WIDE_QUERY. */
+export const showcaseVars = () => [
+  `--exhibit-h-wide:${SHOWCASE_LAYOUT.wide.heightSvh}`,
+  `--exhibit-overlap-wide:${SHOWCASE_LAYOUT.wide.overlapSvh}`,
+  `--exhibit-h-stacked:${SHOWCASE_LAYOUT.stacked.heightSvh}`,
+  `--exhibit-overlap-stacked:${SHOWCASE_LAYOUT.stacked.overlapSvh}`,
+  `--showcase-index-overlap:${SHOWCASE_INDEX_OVERLAP_SVH}`,
+].join(';');
 
 export interface RenderContext {
   content: Content;
@@ -79,10 +79,8 @@ export interface RenderContext {
     poster?: ImageRef | null;
     /** Статичные рендеры дрона для запасного режима (без сцены/WebGL, reduced motion) */
     stills?: { hero: ImageRef; close: ImageRef } | null;
-    /** Модели и рендеры проектов по slug (featured-проекты с полем model) */
+    /** Модели и кадры витрины по slug (featured-проекты с полем model) */
     exhibits?: Record<string, ExhibitAssets>;
-    /** Документы об образовании по slug */
-    certificates?: Record<string, CertificateAssets>;
   };
   /** Сборка-превью для артефакта (одна страница) */
   preview?: boolean;
@@ -98,12 +96,12 @@ export interface SiteData {
   dict: Dictionaries;
   drone: Content['drone'];
   background: Content['site']['background'];
-  /** Порядок секций главной (id элементов) */
+  /** Порядок секций главной */
   sections: SectionId[];
   /** Строки лога прелоадера (на английском в обеих версиях — решение копирайтера) */
   preloader: Partial<Record<PreloaderEvent, string>>;
   projectsCount: number;
-  /** Проекты с моделью: slug, путь модели от корня сайта или null */
+  /** Витрина главной (R29): проекты по порядку секций; model — путь от корня сайта или null */
   showcase?: Array<{ slug: string; model: string | null; temporary: boolean }>;
 }
 
@@ -115,12 +113,8 @@ const absUrl = (siteUrl: string, base: string, path: string) => siteUrl + path.s
 const xDefault = (config: RenderContext['config'], route: Route) =>
   route === 'home' ? config.siteUrl : absUrl(config.siteUrl, config.base, routePath('en', route, config.base));
 
-/**
- * До первой отрисовки: класс js, повторный заход, движение и палитра листа по местному времени
- * (класс theme-day | theme-twilight | theme-night на <html> до загрузки CSS — без вспышки бумаги ночью;
- * ручной выбор — localStorage theme.mode). Перепроверка времени — раз в 10 минут.
- */
-export const BOOT_SCRIPT = `(function(d){d.classList.add('js');try{if(sessionStorage.getItem('preloader.seen'))d.classList.add('repeat')}catch(e){}var on=false;try{on=localStorage.getItem('motion.enabled')==='1'}catch(e){}if(on)d.classList.add('motion-enabled');else if(matchMedia('(prefers-reduced-motion: reduce)').matches)d.classList.add('motion-reduced');var themeAt=${themeAt.toString().replace(/\s+/g, ' ')};function apply(){var m='auto';try{m=localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)})||'auto'}catch(e){}var n=new Date();var t=m==='day'||m==='twilight'||m==='night'?m:themeAt(n.getMonth(),n.getHours()*60+n.getMinutes());d.classList.remove('theme-day','theme-twilight','theme-night');d.classList.add('theme-'+t);d.setAttribute('data-theme-mode',m)}apply();window.__applyTheme=apply;setInterval(function(){(window.__applyTheme||apply)()},${THEME_RECHECK_MS})})(document.documentElement)`;
+/** До первой отрисовки: класс js (прелоадер и анимации) и признак повторного захода в сессии. */
+const BOOT_SCRIPT = `(function(d){d.classList.add('js');try{if(sessionStorage.getItem('preloader.seen'))d.classList.add('repeat')}catch(e){}var on=false;try{on=localStorage.getItem('motion.enabled')==='1'}catch(e){}if(on)d.classList.add('motion-enabled');else if(matchMedia('(prefers-reduced-motion: reduce)').matches)d.classList.add('motion-reduced')})(document.documentElement)`;
 
 // ---------- общие части ----------
 
@@ -143,23 +137,27 @@ ${content.site.ogImage ? `<meta property="og:image"${attrs({ content: absUrl(con
   const preload = (assets.preload ?? [])
     .map((p) => `<link rel="preload"${attrs({ href: p.href, as: p.as, type: p.type, crossorigin: p.as === 'font' ? '' : null })}>`)
     .join('\n');
+  const poster = assets.poster && route === 'home'
+    ? `<link rel="preload" as="image"${attrs({ href: assets.poster.src, imagesrcset: assets.poster.srcset, imagesizes: assets.poster.srcset ? '100vw' : null, media: assets.poster.portrait ? '(orientation: landscape)' : null, fetchpriority: 'high' })}>`
+    : '';
   return `<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="meta.${route}.title">${esc(t(`meta.${route}.title`))}</title>
 ${seo}
 <meta name="description"${attrs({ content: t(`meta.${route}.description`), 'data-i18n-attr': `content:meta.${route}.description` })}>
-<meta name="theme-color" content="#F3F0E7">
+<meta name="theme-color" content="#2A63D6">
 <link rel="icon" type="image/svg+xml"${attrs({ href: `${config.base}favicon.svg` })}>
 <script>${BOOT_SCRIPT}</script>
 ${preload}
+${poster}
 ${assets.styles.map((h) => `<link rel="stylesheet"${attrs({ href: h })}>`).join('\n')}
 ${assets.scripts.map((s) => `<script type="module"${attrs({ src: s })}></script>`).join('\n')}
 </head>`;
 }
 
 /** Элемент с текстом из словаря и атрибутом data-i18n. */
-function tx(t: T, key: string, tag = 'span', extra: Record<string, string | boolean | number | null | undefined> = {}) {
+function tx(t: T, key: string, tag = 'span', extra: Record<string, string | boolean | null | undefined> = {}) {
   return `<${tag}${attrs({ ...extra, 'data-i18n': key })}>${esc(t(key))}</${tag}>`;
 }
 
@@ -168,6 +166,10 @@ function routeLink(c: RenderContext, t: T, route: Route, key: string, hash = '',
 }
 
 const newTab = (t: T) => tx(t, 'ui.newTab', 'span', { class: 'visually-hidden' });
+
+/** Плашка: фон (полупрозрачный, размытый, скошенный — CSS) и содержимое. */
+const plate = (side: string, body: string, cls = '') =>
+  `<div class="plate plate--${side}${cls ? ` ${cls}` : ''}" data-plate="${side}"><div class="plate__bg" aria-hidden="true"></div><div class="plate__body">${body}</div></div>`;
 
 function pdfLink(c: RenderContext, t: T, key: 'ui.resumePdf' | 'ui.resumePdfShort', cls: string): string {
   if (c.preview) return ''; // в артефакте загрузки запрещены песочницей
@@ -180,7 +182,7 @@ function pdfLink(c: RenderContext, t: T, key: 'ui.resumePdf' | 'ui.resumePdfShor
   })}>${tx(t, key)} ${arrow('down')}</a>`;
 }
 
-function langSwitch(c: RenderContext, t: T, cls = 'lang-switch'): string {
+function langSwitch(c: RenderContext, t: T): string {
   const items = LANGS.map((l) => {
     const current = l === c.lang;
     const common = { lang: l, 'aria-label': `${LANG_META[l].label}, ${LANG_META[l].name}`, 'data-lang-switch': l, class: 'lang-switch__item' };
@@ -188,114 +190,31 @@ function langSwitch(c: RenderContext, t: T, cls = 'lang-switch'): string {
       ? `<li><button${attrs({ ...common, type: 'button', 'aria-pressed': String(current) })}>${LANG_META[l].label}</button></li>`
       : `<li><a${attrs({ ...common, href: routePath(l, c.route, c.config.base), hreflang: l, 'aria-current': current ? 'true' : null })}>${LANG_META[l].label}</a></li>`;
   }).join('');
-  return `<ul${attrs({ class: cls, 'aria-label': t('ui.langSwitchLabel'), 'data-i18n-attr': 'aria-label:ui.langSwitchLabel' })}>${items}</ul>`;
+  return `<ul${attrs({ class: 'lang-switch', 'aria-label': t('ui.langSwitchLabel'), 'data-i18n-attr': 'aria-label:ui.langSwitchLabel' })}>${items}<li class="lang-switch__bar" role="presentation" aria-hidden="true"></li></ul>`;
 }
 
-/** Значки палитры: день — круг, сумерки — полукруг, ночь — серп, авто — круг с засечкой «А» (рисуются линией листа). */
-const THEME_ICONS = {
-  auto: '<circle cx="8" cy="8" r="5.5"/><path d="M5.6 11 8 4.6l2.4 6.4M6.5 8.9h3"/>',
-  day: '<circle cx="8" cy="8" r="5.5"/>',
-  twilight: '<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11A5.5 5.5 0 0 1 8 2.5z" class="fill"/>',
-  night: '<path d="M10.8 2.9A5.5 5.5 0 1 0 13.1 10 4.4 4.4 0 0 1 10.8 2.9z"/>',
-} as const;
-
-function themeButton(t: T): string {
-  const icons = Object.entries(THEME_ICONS).map(([k, d]) => `<svg class="theme-btn__icon theme-btn__icon--${k}" viewBox="0 0 16 16" aria-hidden="true" focusable="false">${d}</svg>`).join('');
-  return `<button${attrs({ type: 'button', class: 'theme-btn', 'data-theme-btn': true, hidden: true, 'aria-label': `${t('v31.theme.label')}: ${t('v31.theme.auto')}` })}>${icons}</button>`;
-}
-
-interface Channel { key: string; label: string; value: string; href: string; external: boolean; kind: 'email' | 'telegram' | 'github' | 'gitflic' }
-
-const hostPath = (url: string) => url.replace(/^https:\/\//, '').replace(/\/$/, '');
-
-function channels(c: RenderContext, t: T): Channel[] {
-  const { contacts, links } = c.content.site;
-  const rows: Channel[] = [];
-  if (contacts.email.value) rows.push({ key: 'ui.email', label: t('ui.email'), value: contacts.email.value, href: `mailto:${contacts.email.value}`, external: false, kind: 'email' });
-  const tg = contacts.telegram.value;
-  if (tg) rows.push({ key: '', label: 'Telegram', value: `@${tg.replace(/\/$/, '').split('/').pop()}`, href: tg, external: true, kind: 'telegram' });
-  rows.push({ key: '', label: 'GitHub', value: hostPath(links.github), href: links.github, external: true, kind: 'github' });
-  rows.push({ key: '', label: 'GitFlic', value: hostPath(links.gitflic), href: links.gitflic, external: true, kind: 'gitflic' });
-  return rows;
-}
-
-/** Значки каналов связи — только в шапке (концепт v3.1 §2.1: «значки только у каналов связи»). */
-const CHANNEL_ICONS: Record<Channel['kind'], string> = {
-  email: '<rect x="1.5" y="3.5" width="13" height="9"/><path d="m1.5 3.5 6.5 5 6.5-5"/>',
-  telegram: '<path d="M14.5 2.5 1.5 7.6l4.3 1.5 1.6 4.4 2.3-2.6 3.1 2.3z"/><path d="m5.8 9.1 6.4-4.6"/>',
-  github: '<path d="M5.5 2.5h5l3 3v8h-11v-11h3z"/><path d="M5.3 8.2 3.8 9.7l1.5 1.5M10.7 8.2l1.5 1.5-1.5 1.5"/>',
-  gitflic: '<path d="M2.5 2.5h11v11h-11z"/><path d="M5.3 6.2 3.8 7.7l1.5 1.5M10.7 6.2l1.5 1.5-1.5 1.5M8.8 5.3 7.2 10.7"/>',
-};
-const channelIcon = (k: Channel['kind']) => `<svg class="ch-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">${CHANNEL_ICONS[k]}</svg>`;
-
-function channelLink(t: T, ch: Channel, cls: string, show: 'value' | 'label' | 'icon' | 'both'): string {
-  const text = show === 'icon'
-    ? `${channelIcon(ch.kind)}<span class="visually-hidden">${esc(ch.label)}: ${esc(ch.value)}</span>`
-    : show === 'label' ? esc(ch.label) : show === 'both' ? `${esc(ch.label)} ${esc(ch.value)}` : esc(ch.value);
-  return `<a${attrs({ class: cls, href: ch.href, target: ch.external ? '_blank' : null, rel: ch.external ? 'me noopener' : null, 'data-channel': ch.kind })}>${text}${ch.external ? newTab(t) : tx(t, 'ui.mailtoHint', 'span', { class: 'visually-hidden' })}</a>`;
-}
-
-const fullName = (c: RenderContext, t: T) => (c.content.site.person ? `${t('person.surname')} ${t('person.givenNames')}` : t('site.name'));
-
-/**
- * Шапка-визитка (концепт v3.1 §5 StampHeader, v3 §1.2): непрозрачная полоса, графы штампа — ФИО, роль, каналы связи,
- * «Резюме PDF», язык, палитра. Всегда на виду (sticky). 390 px: «Терсков А. И.» + почта и Telegram значками +
- * кнопка «Визитка» (лист <dialog> со всеми каналами и номерами листов).
- */
 function header(c: RenderContext, t: T): string {
-  const ch = channels(c, t);
   const home = c.route === 'home';
-  const nameAttrs = home
-    ? { class: 'stamp-header__name', href: '#hero' }
-    : { class: 'stamp-header__name', href: routePath(c.lang, 'home', c.config.base), 'data-route': 'home' };
-  const person = c.content.site.person;
-  const name = person
-    ? `<a${attrs(nameAttrs)}><span class="stamp-header__full">${tx(t, 'person.surname')} ${tx(t, 'person.givenNames')}</span><span class="stamp-header__short" aria-hidden="true">${tx(t, 'person.short')}</span></a>`
-    : `<a${attrs(nameAttrs)}>${tx(t, 'site.name')}</a>`;
-  const quick = ch.filter((x) => x.kind === 'email' || x.kind === 'telegram').map((x) => `<li>${channelLink(t, x, 'stamp-header__icon', 'icon')}</li>`).join('');
-  return `<header class="stamp-header" data-header>
+  const nav = home
+    ? NAV_SECTIONS.map((id) => `<li><a${attrs({ href: `#${id}`, 'data-nav': id, 'data-i18n': `section.${id}.title` })}>${esc(t(`section.${id}.title`))}</a></li>`).join('')
+    : `<li>${routeLink(c, t, 'home', 'ui.home')}</li><li>${routeLink(c, t, 'projects', 'ui.allProjects')}</li><li>${routeLink(c, t, 'credits', 'ui.credits')}</li>`;
+  const name = home ? '' : `<a${attrs({ class: 'site-header__name', href: routePath(c.lang, 'home', c.config.base), 'data-route': 'home', 'data-i18n': 'site.name' })}>${esc(t('site.name'))}</a>`;
+  return `<header class="site-header" data-header>
 ${name}
-${tx(t, 'site.role', 'span', { class: 'stamp-header__role' })}
-<ul${attrs({ class: 'stamp-header__channels', 'aria-label': t('ui.channelsAria'), 'data-i18n-attr': 'aria-label:ui.channelsAria' })}>${ch.map((x) => `<li>${channelLink(t, x, 'stamp-header__ch', x.kind === 'email' ? 'value' : x.kind === 'telegram' ? 'both' : 'label')}</li>`).join('')}</ul>
-${pdfLink(c, t, 'ui.resumePdfShort', 'stamp-header__pdf')}
+<div class="site-header__tab">
+<div class="site-header__bg" aria-hidden="true"></div>
+<nav class="site-nav" id="site-nav"${attrs({ 'aria-label': t('ui.navLabel'), 'data-i18n-attr': 'aria-label:ui.navLabel' })}>
+<ul class="site-nav__list">${nav}</ul>
+</nav>
 ${langSwitch(c, t)}
-${themeButton(t)}
-<ul class="stamp-header__quick">${quick}</ul>
-<button${attrs({ type: 'button', class: 'stamp-header__card', 'data-card-open': true, 'aria-haspopup': 'dialog', 'aria-controls': 'card-sheet' })}>${tx(t, 'v31.card.open')} ${arrow('down')}</button>
-</header>
-${cardSheet(c, t, ch)}`;
+${pdfLink(c, t, 'ui.resumePdfShort', 'site-header__pdf')}
+<button${attrs({ type: 'button', class: 'site-header__menu', 'aria-expanded': 'false', 'aria-controls': 'site-nav', 'data-menu': true, hidden: true })}>${tx(t, 'ui.menu', 'span', { 'data-menu-open': true })}${tx(t, 'ui.menuClose', 'span', { 'data-menu-close': true, hidden: true })}</button>
+</div>
+</header>`;
 }
-
-/** Лист «Визитка» (390 px): все каналы текстом, резюме, язык, палитра, листы 1–5. */
-function cardSheet(c: RenderContext, t: T, ch: Channel[]): string {
-  const sheets = c.route === 'home'
-    ? `<ol class="card-sheet__sheets">${SHEET_IDS.map((id, i) => `<li><a${attrs({ href: `#${id}`, 'data-card-close': true })}><span class="card-sheet__n">${i + 1}</span>${tx(t, sheetTitleKey(id))}</a></li>`).join('')}</ol>`
-    : `<ul class="card-sheet__sheets"><li>${routeLink(c, t, 'home', 'ui.home')}</li><li>${routeLink(c, t, 'projects', 'ui.allProjects')}</li></ul>`;
-  return `<dialog${attrs({ class: 'card-sheet', id: 'card-sheet', 'aria-labelledby': 'card-sheet-title', 'data-card': true })}>
-<div class="card-sheet__bar">${tx(t, 'v31.card.title', 'h2', { id: 'card-sheet-title', class: 'card-sheet__title' })}<button${attrs({ type: 'button', class: 'card-sheet__close', 'data-card-close': true, 'aria-label': t('v31.card.close'), 'data-i18n-attr': 'aria-label:v31.card.close' })}>✕</button></div>
-<p class="card-sheet__name">${esc(fullName(c, t))}</p>
-<dl class="card-sheet__channels">${ch.map((x) => `<div><dt class="label">${esc(x.label)}</dt><dd>${channelLink(t, x, 'card-sheet__ch', 'value')}</dd></div>`).join('')}</dl>
-<div class="card-sheet__row">${pdfLink(c, t, 'ui.resumePdfShort', 'card-sheet__pdf')}${langSwitch(c, t, 'lang-switch lang-switch--card')}</div>
-${sheets}
-</dialog>`;
-}
-
-const sheetTitleKey = (id: SheetId) => (id === 'hero' ? 'v31.sheet.who' : id === 'contacts' ? 'v31.sheet.contacts' : id === 'projects' ? 'v31.projects.title' : `section.${id}.title`);
-
-/** Поле подшивки: номера листов 1–5 (навигация по этажам), текущий залит ink. */
-function binding(t: T): string {
-  return `<nav${attrs({ class: 'binding', 'aria-label': t('v31.sheet.nav'), 'data-i18n-attr': 'aria-label:v31.sheet.nav' })}><ol class="binding__list">${SHEET_IDS.map((id, i) => `<li><a${attrs({ href: `#${id}`, class: 'binding__n', 'data-binding': id })}>${i + 1}<span class="binding__title">${tx(t, sheetTitleKey(id))}</span></a></li>`).join('')}</ol></nav>`;
-}
-
-const ZONES = 'ABCDEFGHIJKL';
-const zones = () => `<div class="zones" aria-hidden="true">${[...ZONES].map((z) => `<span>${z}</span>`).join('')}</div>`;
-
-/** Номер листа над блоком: «Лист N» + название (label + основная линия сверху). */
-const sheetNum = (t: T, n: number, titleKey?: string) =>
-  `<p class="sheet-num">${tx(t, 'v31.sheet.label', 'span', { class: 'label' })} <span class="label sheet-num__n">${n}</span>${titleKey ? ` ${tx(t, titleKey, 'span', { class: 'sheet-num__title' })}` : ''}</p>`;
 
 /** Тексты лицензий в dist/licenses/ (заявки исследователя Л1, Л2): OFL шрифтов и сводка сторонних пакетов (Vite build.license). */
-export const LICENSE_FILES = ['OpenGostTypeB-Regular.LICENSE.txt', 'OpenGostTypeA-Regular.LICENSE.txt', 'OFL-Commissioner.txt', 'third-party.md'] as const;
+export const LICENSE_FILES = ['OFL-Commissioner.txt', 'OFL-PT-Mono.txt', 'third-party.md'] as const;
 
 function creditsBody(c: RenderContext, t: T, level: 2 | 3): string {
   const { credits, background } = c.content.site;
@@ -324,38 +243,19 @@ ${tx(t, 'ui.creditsFonts', h, { id: `credits-other-${level}`, class: 'credits__t
 </div>`;
 }
 
-
-function creditsFooterLink(c: RenderContext, t: T): string {
-  return c.preview
-    ? `<button${attrs({ type: 'button', class: 'link-like', 'aria-expanded': 'false', 'aria-controls': 'credits-panel', 'data-disclosure': 'credits' })}>${tx(t, 'ui.credits')}</button>`
-    : routeLink(c, t, 'credits', 'ui.credits');
-}
-
-/**
- * Подвал — лист 5 «Контакты» (п. 9: дублирование контактов): визитка крупно, каналы с подписями граф, резюме,
- * авторы и лицензии, © и «К началу».
- */
 function footer(c: RenderContext, t: T): string {
-  const ch = channels(c, t);
-  const home = c.route === 'home';
-  const panel = c.preview ? `<div class="sheet-foot__panel" id="credits-panel">${creditsBody(c, t, 2)}</div>` : '';
-  const caption = (x: Channel) => x.kind === 'email' ? tx(t, 'v31.footer.mail', 'span', { class: 'label' }) : x.kind === 'telegram' ? '<span class="label">Telegram</span>' : `${tx(t, 'v31.footer.code', 'span', { class: 'label' })}<span class="label"> · ${esc(x.label)}</span>`;
-  const pdf = pdfLink(c, t, 'ui.resumePdf', 'sheet-foot__pdf');
-  return `<footer${attrs({ class: 'sheet-foot', id: home ? 'contacts' : null, 'data-section': home ? 'contacts' : null, 'aria-labelledby': home ? 'contacts-title' : null })}>
-${home ? sheetNum(t, 5) : ''}
-<div class="sheet-foot__grid">
-<div class="sheet-foot__card">
-${home ? tx(t, 'v31.sheet.contacts', 'h2', { id: 'contacts-title', class: 'label sheet-foot__h' }) : ''}
-<p class="sheet-foot__name">${esc(fullName(c, t))}</p>
-${tx(t, 'site.role', 'p', { class: 'sheet-foot__role' })}
-</div>
-<ul${attrs({ class: 'sheet-foot__channels', 'aria-label': t('ui.contactsList'), 'data-i18n-attr': 'aria-label:ui.contactsList' })}>${ch.map((x) => `<li>${caption(x)}${channelLink(t, x, 'sheet-foot__ch', 'value')}</li>`).join('')}</ul>
-<div class="sheet-foot__meta">
-${pdf ? `<p>${tx(t, 'v31.footer.file', 'span', { class: 'label' })}${pdf}</p>` : ''}
-<p>${creditsFooterLink(c, t)}</p>
-${tx(t, 'ui.copyright', 'p', { class: 'label sheet-foot__copy' })}
-<p><a class="sheet-foot__top" href="#main">${tx(t, 'ui.backToTop')} ${arrow('up')}</a></p>
-</div>
+  const credits = c.preview
+    ? `<button${attrs({ type: 'button', class: 'site-footer__credits link-like', 'aria-expanded': 'false', 'aria-controls': 'credits-panel', 'data-disclosure': 'credits' })}>${tx(t, 'ui.credits')}</button>`
+    : routeLink(c, t, 'credits', 'ui.credits', '', 'site-footer__credits');
+  const panel = c.preview
+    ? `<div class="site-footer__panel" id="credits-panel">${creditsBody(c, t, 2)}</div>`
+    : '';
+  return `<footer class="site-footer">
+<div class="site-footer__bg" aria-hidden="true"></div>
+<div class="site-footer__row">
+${credits}
+${tx(t, 'ui.copyright', 'p', { class: 'site-footer__copy' })}
+<a class="site-footer__top" href="#main">${tx(t, 'ui.backToTop')} ${arrow('up')}</a>
 </div>
 ${panel}
 </footer>`;
@@ -375,7 +275,7 @@ function siteData(c: RenderContext, dict: Dictionaries): string {
     preloader: c.content.site.preloader.lines,
     projectsCount: c.content.projects.length,
     showcase: c.route === 'home'
-      ? c.content.projects.filter((p) => p.featured && p.media).map((p) => {
+      ? featuredOf(c).map((p) => {
         const a = c.assets.exhibits?.[p.slug];
         return { slug: p.slug, model: a?.model ?? null, temporary: a?.temporary ?? p.media?.temporary ?? true };
       })
@@ -384,12 +284,23 @@ function siteData(c: RenderContext, dict: Dictionaries): string {
   return `<script type="application/json" id="site-data">${jsonForScript(data)}</script>`;
 }
 
-/** Лоадер (О1): строки лога в одну строку, курсор в конце строки; чертёжный стиль — графа на бумаге. */
+/** Фиксированный фон: постер неба (или градиент) + контейнер холста сцены. */
+function sky(c: RenderContext): string {
+  const p = c.assets.poster;
+  const img = p
+    ? `<img${attrs({ class: 'sky__poster', src: p.src, srcset: p.srcset, sizes: p.srcset ? '100vw' : null, width: p.width, height: p.height, alt: '', decoding: 'async', fetchpriority: 'high', 'data-sky-poster': true })}>`
+    : '';
+  const pic = p?.portrait
+    ? `<picture class="sky__picture"><source${attrs({ media: '(orientation: portrait)', srcset: p.portrait })}>${img}</picture>`
+    : img;
+  return `<div class="sky" aria-hidden="true">${pic}<div class="sky__scene" data-scene-mount></div></div>`;
+}
+
 function preloader(t: T, c: RenderContext): string {
   if (c.route !== 'home') return '';
   return `<div class="preloader" data-preloader>
 <div class="preloader__plate">
-<p class="preloader__head label" aria-hidden="true">UART · 115200</p>
+<div class="preloader__bg" aria-hidden="true"></div>
 <pre class="preloader__log" data-preloader-log aria-hidden="true"></pre>
 <div class="preloader__runway" aria-hidden="true"><span class="preloader__track"><span class="preloader__done" data-preloader-bar></span></span><span class="preloader__pct" data-preloader-pct>0 %</span></div>
 ${tx(t, 'ui.preloaderSkip', 'button', { type: 'button', class: 'preloader__skip link-like', 'data-preloader-skip': true })}
@@ -398,365 +309,45 @@ ${tx(t, 'ui.preloaderSkip', 'button', { type: 'button', class: 'preloader__skip 
 }
 
 /**
- * Управление движением (R31): «Включить анимацию» (система просит меньше движения) и «Пауза анимации»
- * (WCAG 2.2.2: парение дрона и облака). Под окном «Вид А». Без JS кнопки скрыты.
+ * Управление движением (R31), только главная: «Включить анимацию» — видна, когда система просит
+ * меньше движения и сцена в статичном режиме; «Пауза анимации» — останавливает самодвижущееся
+ * (сцена, CSS-анимации), выбор запоминается. Без JS кнопки скрыты (двигаться нечему).
  */
-function motionControls(t: T): string {
+function motionControls(c: RenderContext, t: T): string {
+  if (c.route !== 'home') return '';
   return `<div class="motion-ctl" data-motion-ctl hidden>
-<button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__enable', 'data-motion-enable': true, hidden: true })}>${motionIcon('play')}${tx(t, 'ui.motionEnable', 'span', { class: 'motion-ctl__label' })}</button>
+<button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__enable', 'data-motion-enable': true, hidden: true })}>${motionIcon('play')}${tx(t, 'ui.motionEnable')}</button>
 <button${attrs({ type: 'button', class: 'motion-ctl__btn motion-ctl__pause', 'data-motion-pause': true, 'aria-pressed': 'false', hidden: true })}>${motionIcon('pause')}${motionIcon('play')}${tx(t, 'ui.motionPause', 'span', { class: 'motion-ctl__label' })}</button>
 </div>`;
 }
 
-function layout(c: RenderContext, main: string, aside = ''): string {
+function layout(c: RenderContext, main: string): string {
   const dict = buildDictionaries(c.content);
   const t = translator(dict[c.lang]);
-  const home = c.route === 'home';
   return `<!doctype html>
 <html${attrs({ lang: c.lang, 'data-route': c.route, class: c.preview ? 'is-preview' : null })}>
 ${head(c, t)}
 <body>
+${sky(c)}
+<div class="leaders" data-scene-layer aria-hidden="true"></div>
 ${preloader(t, c)}
 <p class="visually-hidden" role="status" aria-live="polite" data-live></p>
 ${tx(t, 'ui.skipLink', 'a', { class: 'skip-link', href: '#main' })}
 ${header(c, t)}
-<div${attrs({ class: home ? 'sheet sheet--home' : 'sheet sheet--page', 'data-sheet': true })}>
-${home ? binding(t) : ''}
-${zones()}
-<div class="sheet__grid">
-${aside}
-<main id="main" class="sheet__main" tabindex="-1">
+${motionControls(c, t)}
+<main id="main" tabindex="-1">
 ${main}
 </main>
 ${footer(c, t)}
-</div>
-</div>
-${home ? lightbox(c, t) : ''}
 ${siteData(c, dict)}
 </body>
 </html>
 `;
 }
 
-// ---------- окно «Вид А» (концепт v3.1 §2.3) ----------
-
-/**
- * Окно «Вид А»: рамка основной линией, обозначение вида над ним, внутри — холст сцены ([data-scene-mount]),
- * слой выносок сцены ([data-scene-layer]), миллиметровка и подпись высоты. Сцена рисует всё 3D внутри
- * прямоугольника [data-scene-view] (getBoundingClientRect каждый кадр; заявки — docs/requests/scene.md).
- * Без WebGL / reduced motion: статичный кадр — небо (постер), площадка «H» (SVG) и рендер дрона; в листе
- * «Пет-проекты» — статичный рендер выбранного проекта или обложка с названием.
- */
-function viewWindow(c: RenderContext, t: T): string {
-  const p = c.assets.poster;
-  const sky = p
-    ? `<img${attrs({ class: 'view__sky', src: p.src, srcset: p.srcset, sizes: p.srcset ? '(min-width: 1024px) 50vw, 100vw' : null, width: p.width, height: p.height, alt: '', decoding: 'async', 'data-sky-poster': true })}>`
-    : '';
-  const s = c.assets.stills;
-  const drone = s
-    ? `<img${attrs({ class: 'view__drone', src: s.hero.src, width: s.hero.width, height: s.hero.height, alt: '', decoding: 'async', 'data-drone-still': true })}>`
-    : '';
-  const projects = ribbonOrder(c.content.projects).map((pr) => {
-    const a = c.assets.exhibits?.[pr.slug];
-    const img = a?.ribbon;
-    return img
-      ? `<img${attrs({ class: 'view__still', src: null, 'data-src': img.src, 'data-srcset': img.srcset, sizes: '(min-width: 1024px) 40vw, 80vw', width: img.width, height: img.height, alt: '', decoding: 'async', 'data-project-still': pr.slug, hidden: true })}>`
-      : `<div${attrs({ class: 'view__cover', 'data-project-still': pr.slug, hidden: true })}><span class="view__cover-t">${tx(t, `project.${pr.slug}.shortTitle`)}</span>${tx(t, `status.${pr.status}`, 'span', { class: 'label' })}</div>`;
-  }).join('');
-  const callouts = c.content.drone.callouts.map((co, i) => {
-    const id = typeof co.anchor === 'string' ? co.anchor.replace(/^anchor_/, '') : `c${i}`;
-    return `<div${attrs({ class: 'callout', 'data-callout': id, 'data-anchor': typeof co.anchor === 'string' ? co.anchor : JSON.stringify(co.anchor) })}><dt class="callout__label">${tx(t, `callout.${i}.label`)}</dt><dd class="callout__dd">${tx(t, `callout.${i}.value`, 'span', { class: 'callout__value' })}</dd></div>`;
-  }).join('');
-  return `<aside class="view" data-view-col>
-<div class="view__box" data-view-box>
-<p class="view__cap"><span class="view__name">${tx(t, 'v31.view.title')} ${tx(t, 'v31.view.scale', 'span', { class: 'label' })}</span><svg class="view__arrow" viewBox="0 0 40 16" aria-hidden="true" focusable="false"><path d="M1 8h30M24 3l8 5-8 5"/></svg><span class="label view__temp" data-drone-temp>${tx(t, 'ui.droneTemporary')}</span></p>
-<figure${attrs({ class: 'view__win', 'data-scene-view': true, 'data-sheet-now': 'hero', role: 'img', 'aria-label': t('v31.view.aria'), 'data-i18n-attr': 'aria-label:v31.view.aria' })}>
-<div class="view__static" aria-hidden="true">${sky}
-<svg class="view__ground" viewBox="0 0 600 260" preserveAspectRatio="xMidYMax slice" focusable="false"><defs><pattern id="view-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6"/></pattern></defs><rect class="view__field" x="0" y="0" width="600" height="260"/><polygon class="view__pad" points="190,60 410,60 490,170 110,170"/><text class="view__h" x="300" y="140" text-anchor="middle">H</text><rect class="view__cut" x="110" y="170" width="380" height="20"/><line class="view__axis" x1="300" y1="-300" x2="300" y2="200"/><polyline class="view__leader" points="490,180 530,214 590,214"/><text class="view__lt" x="534" y="208">${esc(t('v31.view.pad'))}</text></svg>
-${drone}</div>
-<div class="view__scene" data-scene-mount></div>
-<div class="view__projects" aria-hidden="true">${projects}</div>
-<div class="view__grid" aria-hidden="true"></div>
-<div class="view__layer" data-scene-layer aria-hidden="true"></div>
-<span class="view__slot" data-drone-slot aria-hidden="true"></span>
-<dl${attrs({ class: 'callouts visually-hidden', 'aria-label': t('ui.calloutsHeading'), 'data-i18n-attr': 'aria-label:ui.calloutsHeading', 'data-scene-callouts': true })}>${callouts}</dl>
-<span class="view__alt label" data-view-alt aria-hidden="true">${esc(t('v31.view.alt').replace('{m}', '2'))}</span>
-</figure>
-${motionControls(t)}
-</div>
-</aside>`;
-}
-
-// ---------- лист 1: основная надпись + технические требования ----------
-
-function heroSheet(c: RenderContext, t: T): string {
-  const person = c.content.site.person;
-  const skills = sectionOf(c, 'skills');
-  const about = sectionOf(c, 'hero');
-  const stamp = person
-    ? `<div${attrs({ class: 'stamp', role: 'group', 'aria-label': t('v31.stamp.aria'), 'data-i18n-attr': 'aria-label:v31.stamp.aria', 'data-hero-name': true })}>
-<h1 id="hero-title" class="stamp__fio"><span class="stamp__surname" data-i18n="person.surname">${esc(t('person.surname'))}</span> <span class="stamp__given" data-i18n="person.givenNames">${esc(t('person.givenNames'))}</span></h1>
-<div class="stamp__cell">${tx(t, 'v31.stamp.birth', 'span', { class: 'label' })}<span class="stamp__v"><time datetime="${esc(person.birthDate)}">${esc(t('person.birth'))}</time></span></div>
-<div class="stamp__cell">${tx(t, 'v31.stamp.education', 'span', { class: 'label' })}${tx(t, 'person.education', 'span', { class: 'stamp__v' })}</div>
-<div class="stamp__cell stamp__cell--role">${tx(t, 'v31.stamp.role', 'span', { class: 'label' })}${tx(t, 'site.role', 'span', { class: 'stamp__v' })}</div>
-<div class="stamp__cell stamp__cell--hatch" aria-hidden="true"></div>
-<div class="stamp__cell">${tx(t, 'v31.stamp.scale', 'span', { class: 'label' })}<span class="stamp__v">1:1</span></div>
-<div class="stamp__cell">${tx(t, 'v31.sheet.of', 'span', { class: 'label' })}<span class="stamp__v">1 / 5</span></div>
-</div>`
-    : `<div class="stamp" data-hero-name><h1 id="hero-title" class="stamp__fio" data-i18n="site.name">${esc(t('site.name'))}</h1></div>`;
-  const techreq = skills.groups.length
-    ? `<div class="techreq" id="skills" data-section="skills">
-<h2 class="techreq__title" id="skills-title">${tx(t, 'v31.techreq.title')} ${tx(t, 'v31.techreq.sub', 'span', { class: 'label' })}</h2>
-<ol class="techreq__list">${skills.groups.map((_, i) => `<li>${tx(t, `section.skills.groups.${i}.label`, 'span', { class: 'techreq__k' })}${tx(t, `section.skills.groups.${i}.value`, 'span', { class: 'techreq__v' })}</li>`).join('')}</ol>
-</div>`
-    : '';
-  return `<section id="hero" class="sheet-block hero" aria-labelledby="hero-title" data-section="hero" data-sheet-block="hero">
-${stamp}
-<div class="hero__text">
-${sheetNum(t, 1, 'v31.sheet.who')}
-${about.body.map((_, i) => tx(t, `section.hero.body.${i}`, 'p', { class: 'body hero__about' })).join('\n')}
-${techreq}
-</div>
-</section>`;
-}
-
-// ---------- листы 2–3: одна линия маршрута «образование → практика» (О7–О9) ----------
-
-/** Группа спецификации по виду документа (концепт v3.1 §6: разделы как в ГОСТ 2.106). */
-export function certGroup(cert: Certificate): 'main' | 'pk' | 'prof' | 'add' | 'other' {
-  if (cert.slug.startsWith('diploma')) return 'main';
-  if (cert.slug.startsWith('dpo-')) return 'pk';
-  if (cert.slug.startsWith('po-')) return 'prof';
-  if (cert.slug.startsWith('dop-')) return 'add';
-  return 'other';
-}
-
-const pad2 = (n: string) => n.padStart(2, '0');
-/** ISO → «ДД.ММ.ГГГГ», «ГГГГ» → «ГГГГ» */
-export const fmtDate = (iso: string) => {
-  const m = /^(\d{4})(?:-(\d{2})-(\d{2}))?$/.exec(iso);
-  if (!m) return iso;
-  return m[2] ? `${pad2(m[3]!)}.${m[2]}.${m[1]}` : m[1]!;
-};
-/** ISO → «ММ.ГГГГ» */
-const fmtMonth = (iso: string) => {
-  const m = /^(\d{4})-(\d{2})/.exec(iso);
-  return m ? `${m[2]}.${m[1]}` : iso;
-};
-/** Графа «Период / дата» (концепт v3.1 §6): period.from–to, иначе date, иначе «—». */
-export const certPeriod = (cert: Certificate) =>
-  cert.period ? `${fmtMonth(cert.period.from)}–${fmtMonth(cert.period.to)}` : cert.date ? fmtDate(cert.date) : '—';
-
-function specTable(c: RenderContext, t: T): string {
-  const certs = c.content.certificates;
-  if (!certs.length) return '';
-  let group = '';
-  const rows: string[] = [];
-  certs.forEach((cert, i) => {
-    const g = certGroup(cert);
-    if (g !== group) {
-      group = g;
-      rows.push(`<tr class="spec__sec"><td></td><td></td><th colspan="2" scope="rowgroup">${tx(t, `v31.spec.group.${g}`)}</th></tr>`);
-    }
-    const a = c.assets.certificates?.[cert.slug];
-    const k = `cert.${i}`;
-    const thumb = a
-      ? `<a${attrs({ class: 'spec__thumb', href: a.page.src, target: '_blank', rel: 'noopener', 'data-lightbox': String(i), 'data-page': a.page.src, 'data-page-w': a.page.width, 'data-page-h': a.page.height, 'data-pdf': a.pdf, 'aria-label': t(`${k}.open`), 'data-i18n-attr': `aria-label:${k}.open` })}><img${attrs({ src: a.thumb.src, srcset: a.thumb.src2x ? `${a.thumb.src} 1x, ${a.thumb.src2x} 2x` : null, width: a.thumb.width, height: a.thumb.height, alt: '', loading: 'lazy', decoding: 'async', class: cert.orientation === 'portrait' ? 'is-portrait' : null })}></a>`
-      : '';
-    const qual = cert.qualification && cert.qualification.ru !== cert.title.ru
-      ? `<span class="spec__note">${tx(t, 'v31.spec.qualification')}: ${tx(t, `${k}.qual`)}</span>` : '';
-    const note = t(`${k}.note`) ? tx(t, `${k}.note`, 'span', { class: 'spec__note' }) : '';
-    const hours = cert.hours ? `<span class="spec__h">${cert.hours} ${tx(t, 'v31.spec.hours')}</span>` : '';
-    rows.push(`<tr data-cert="${esc(cert.slug)}">
-<td class="spec__pos">${cert.order}</td>
-<td class="spec__doc">${thumb}</td>
-<td class="spec__name">${tx(t, `${k}.title`, 'span', { class: 'spec__title' })}<span class="spec__org">${tx(t, `${k}.kind`)} · ${tx(t, `${k}.org`)}</span>${qual}${note}</td>
-<td class="spec__date"><span class="spec__d">${esc(certPeriod(cert))}</span>${hours}</td>
-</tr>`);
-  });
-  return `<div class="spec-wrap" id="certificates">
-<table class="spec" aria-labelledby="spec-title">
-<caption><span id="spec-title" class="spec__caption" data-i18n="v31.spec.title">${esc(t('v31.spec.title'))}</span> ${tx(t, 'v31.spec.basis', 'span', { class: 'label' })}</caption>
-<thead><tr><th scope="col" class="spec__pos">${tx(t, 'v31.spec.colPos')}</th><th scope="col" class="spec__doc">${tx(t, 'v31.spec.colDoc')}</th><th scope="col">${tx(t, 'v31.spec.colName')}</th><th scope="col" class="spec__date">${tx(t, 'v31.spec.colDate')}</th></tr></thead>
-<tbody>
-${rows.join('\n')}
-</tbody>
-</table>
-</div>`;
-}
-
-/** Размерная линия периода: тонкая линия с засечками 45° на концах, подпись над ней (вместо «бейджа»). */
-const dimLine = (inner: string) => `<span class="dim"><span class="dim__t">${inner}</span></span>`;
-
-function routeNode(c: RenderContext, t: T, id: 'education' | 'experience', i: number, extra = ''): string {
-  const e = sectionOf(c, id).entries[i]!;
-  const key = `section.${id}.entries.${i}`;
-  const titleId = `node-${id}-${i}`;
-  const now = e.current
-    ? ` <span class="node__now label" aria-hidden="true">${tx(t, 'ui.now')}</span>${tx(t, 'ui.nowSr', 'span', { class: 'visually-hidden' })}`
-    : '';
-  let body = '';
-  if (e.tags.length) {
-    body = `<dl class="node__tags">${e.tags.map((tg, j) => `<div>${tx(t, `${key}.tags.${j}.label`, 'dt', { class: 'label' })}<dd>${tg.items.map((_, m) => tx(t, `${key}.tags.${j}.item.${m}`)).join('<span aria-hidden="true"> · </span>')}</dd></div>`).join('')}</dl>`;
-    if (e.items.length) {
-      body += `<details class="node__more"><summary>${tx(t, 'ui.detailsMore')}</summary><ol class="node__items">${e.items.map((_, j) => tx(t, `${key}.items.${j}`, 'li')).join('')}</ol></details>`;
-    }
-  } else if (e.items.length) {
-    body = e.items.map((_, j) => tx(t, `${key}.items.${j}`, 'p', { class: 'body' })).join('');
-  }
-  const period = e.period ? dimLine(`${tx(t, `${key}.period`)}${now}`) : now ? dimLine(now) : '';
-  return `<li${attrs({ class: e.current ? 'node node--now' : 'node', 'data-node': true, 'data-now': e.current ? '' : null })}>
-<article aria-labelledby="${titleId}">
-${tx(t, `${key}.title`, 'h3', { id: titleId, class: 'node__title' })}
-${period}
-${body}
-${extra}
-</article>
-${e.current ? planeSvg : ''}
-</li>`;
-}
-
-const planeSvg = '<svg class="route__plane" viewBox="-16 -10 30 20" aria-hidden="true" focusable="false" data-route-plane><path d="M13 0L-6-8.5l3 7.3H-11l-2.6-3.3H-15l1.6 4.5L-15 4.9h1.4l2.6-3.3h8L-6 8.5z"/></svg>';
-
-function routeSheets(c: RenderContext, t: T): string {
-  const edu = sectionOf(c, 'education');
-  const exp = sectionOf(c, 'experience');
-  // опыт в site.json — новое сверху; на линии — по хронологии, «сейчас» — последний узел
-  const expOrder = exp.entries.map((_, i) => i).reverse();
-  const eduNodes = edu.entries.map((e, i) => {
-    // узел «Дополнительное образование» несёт спецификацию документов (R51)
-    const isDocs = i === edu.entries.length - 1 && c.content.certificates.length > 0;
-    return isDocs ? docsNode(c, t, i) : routeNode(c, t, 'education', i);
-  }).join('\n');
-  const org = exp.org ? tx(t, 'section.experience.org', 'p', { class: 'label sheet-block__org' }) : '';
-  return `<div class="route" data-route-line>
-<section id="education" class="sheet-block" aria-labelledby="education-title" data-section="education" data-sheet-block="education">
-${sheetNum(t, 2)}
-${tx(t, 'section.education.title', 'h2', { id: 'education-title', class: 'h2' })}
-<ol${attrs({ class: 'route__list', 'aria-label': t('ui.routeEducationAria'), 'data-i18n-attr': 'aria-label:ui.routeEducationAria' })}>
-${eduNodes}
-</ol>
-</section>
-<section id="experience" class="sheet-block" aria-labelledby="experience-title" data-section="experience" data-sheet-block="experience">
-<p class="route__axis">${tx(t, 'v31.route.transition', 'span', { class: 'label' })}</p>
-${sheetNum(t, 3)}
-${tx(t, 'section.experience.title', 'h2', { id: 'experience-title', class: 'h2' })}
-${org}
-<ol${attrs({ class: 'route__list', 'aria-label': t('ui.routeExperienceAria'), 'data-i18n-attr': 'aria-label:ui.routeExperienceAria' })}>
-${expOrder.map((i) => routeNode(c, t, 'experience', i)).join('\n')}
-</ol>
-</section>
-</div>`;
-}
-
-function docsNode(c: RenderContext, t: T, i: number): string {
-  const e = sectionOf(c, 'education').entries[i]!;
-  const key = `section.education.entries.${i}`;
-  return `<li class="node node--docs" data-node>
-<article aria-labelledby="node-education-docs">
-${tx(t, 'v31.route.docs', 'h3', { id: 'node-education-docs', class: 'node__title' })}
-${e.items.map((_, j) => tx(t, `${key}.items.${j}`, 'p', { class: 'body' })).join('')}
-${specTable(c, t)}
-</article>
-</li>`;
-}
-
-// ---------- лист 4: перечень проектов ----------
-
-function projectsSheet(c: RenderContext, t: T): string {
-  const fact = sectionOf(c, 'fact70');
-  const list = ribbonOrder(c.content.projects);
-  const firstModel = list.find((p) => p.featured && p.media)?.slug ?? list[0]?.slug ?? '';
-  const anchors = fact.anchors.length
-    ? ` <span class="plist__anchors">${fact.anchors.map((a, i) => `<a${attrs({ href: `#project-${a.project}`, 'data-project-link': a.project, 'aria-label': t(`section.fact70.anchors.${i}.aria`), 'data-i18n-attr': `aria-label:section.fact70.anchors.${i}.aria` })}>${tx(t, `section.fact70.anchors.${i}.label`)} ${arrow('down')}</a>`).join(' ')}</span>`
-    : '';
-  const rows = list.map((p, n) => {
-    const k = (s: string) => `project.${p.slug}.${s}`;
-    const a = c.assets.exhibits?.[p.slug];
-    const temporary = Boolean(p.media) && (a?.temporary ?? p.media?.temporary ?? false);
-    const sel = p.slug === firstModel;
-    const repo = p.links.length
-      ? `<ul class="plist__repos">${p.links.map((l, i) => `<li><a${attrs({ href: l.url, target: '_blank', rel: 'noopener', 'data-host': hostPath(l.url).split('/')[0] })}>${p.links.length > 1 ? tx(t, k(`link.${i}`)) : tx(t, 'ui.repo')}${newTab(t)} ${arrow('ne')}</a></li>`).join('')}</ul>`
-      : tx(t, 'ui.repoSoon', 'span', { class: 'label' });
-    return `<tbody${attrs({ class: sel ? 'plist__item is-sel' : 'plist__item', id: `project-${p.slug}`, 'data-project': p.slug, 'data-model': p.media ? '1' : '0' })}>
-<tr class="plist__row">
-<td class="plist__pos">${n + 1}</td>
-<th scope="row" class="plist__name"><button${attrs({ type: 'button', class: 'plist__btn', 'data-project-select': p.slug, 'aria-pressed': sel ? 'true' : 'false', 'aria-controls': `project-desc-${p.slug}` })}>${tx(t, k('title'))}</button></th>
-<td class="plist__status">${tx(t, `status.${p.status}`, 'span', { class: 'label' })}</td>
-</tr>
-<tr class="plist__desc" id="project-desc-${esc(p.slug)}">
-<td></td>
-<td colspan="2">${tx(t, k('summary'), 'p', { class: 'body' })}<div class="plist__meta">${p.tags.length ? `<span class="label">${p.tags.map(esc).join(' · ')}</span>` : ''}${temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'label' }) : ''}${repo}</div></td>
-</tr>
-</tbody>`;
-  }).join('\n');
-  const more = c.preview ? '' : `<tfoot><tr><td colspan="3" class="plist__all"><a${attrs({ href: routePath(c.lang, 'projects', c.config.base), 'data-route': 'projects' })}>${tx(t, 'v31.projects.allCount')} ${arrow('ne')}</a></td></tr></tfoot>`;
-  return `<section id="projects" class="sheet-block" aria-labelledby="projects-title" data-section="projects" data-sheet-block="projects">
-${sheetNum(t, 4)}
-<table class="plist" aria-labelledby="projects-title">
-<thead>
-<tr class="plist__head"><td colspan="3">${tx(t, 'v31.projects.title', 'h2', { id: 'projects-title', class: 'h2' })}<p class="lead" id="fact70" data-section="fact70">${tx(t, 'section.fact70.title')}</p>${fact.body.map((_, i) => tx(t, `section.fact70.body.${i}`, 'p', { class: 'body' })).join('')}${anchors ? `<p class="plist__links">${anchors}</p>` : ''}</td></tr>
-<tr class="plist__cols"><th scope="col">${tx(t, 'v31.spec.colPos')}</th><th scope="col">${tx(t, 'v31.projects.colName')}</th><th scope="col">${tx(t, 'v31.projects.colStatus')}</th></tr>
-</thead>
-${rows}
-${more}
-</table>
-</section>`;
-}
-
-// ---------- лайтбокс документов (концепт v3 §6, v3.1 §6) ----------
-
-function lightbox(c: RenderContext, t: T): string {
-  if (!c.content.certificates.length) return '';
-  return `<dialog class="lightbox" data-lightbox-dialog aria-labelledby="lb-title">
-<div class="lightbox__bar">
-<p class="lightbox__title" id="lb-title" data-lb-title></p>
-<span class="label lightbox__count" data-lb-count aria-live="polite"></span>
-<button${attrs({ type: 'button', class: 'lightbox__btn', 'data-lb-step': '-1', 'aria-label': t('v31.lb.prev'), 'data-i18n-attr': 'aria-label:v31.lb.prev' })}>←</button>
-<button${attrs({ type: 'button', class: 'lightbox__btn', 'data-lb-step': '1', 'aria-label': t('v31.lb.next'), 'data-i18n-attr': 'aria-label:v31.lb.next' })}>→</button>
-${c.preview ? '' : `<a${attrs({ class: 'lightbox__pdf', href: '#', target: '_blank', rel: 'noopener', type: 'application/pdf', 'data-lb-pdf': true })}>${tx(t, 'v31.lb.pdf')}${newTab(t)} ${arrow('ne')}</a>`}
-<button${attrs({ type: 'button', class: 'lightbox__btn lightbox__close', 'data-lb-close': true })}>${tx(t, 'v31.lb.close')} <span aria-hidden="true">✕</span></button>
-</div>
-<div class="lightbox__stage"><img class="lightbox__img" data-lb-img alt=""></div>
-</dialog>`;
-}
-
-// ---------- главная ----------
-
-function sectionOf(c: RenderContext, id: SectionId) {
-  return c.content.site.sections.find((x) => x.id === id)!;
-}
-
-function homeMain(c: RenderContext, t: T) {
-  return [heroSheet(c, t), routeSheets(c, t), projectsSheet(c, t)].join('\n');
-}
-
-// ---------- проекты и авторы ----------
-
-function projectsMain(c: RenderContext, t: T) {
-  // H1 — короткий «Все проекты», title вкладки — с именем (Ф7)
-  return `<section class="sheet-block page" aria-labelledby="page-title">
-${tx(t, 'ui.allProjects', 'h1', { id: 'page-title', class: 'h2' })}
-${projectList(c.content.projects, t, 2)}
-<p class="projects__more">${routeLink(c, t, 'home', 'ui.home')}</p>
-</section>`;
-}
-
-function creditsMain(c: RenderContext, t: T) {
-  return `<section class="sheet-block page" aria-labelledby="page-title">
-${tx(t, 'ui.credits', 'h1', { id: 'page-title', class: 'h2' })}
-${creditsBody(c, t, 2)}
-</section>`;
-}
-
-export function renderPage(c: RenderContext): string {
-  const t = translator(buildDictionaries(c.content)[c.lang]);
-  if (c.route === 'home') return layout(c, homeMain(c, t), viewWindow(c, t));
-  return layout(c, c.route === 'projects' ? projectsMain(c, t) : creditsMain(c, t));
-}
-
 // ---------- проекты ----------
 
+const hostPath = (url: string) => url.replace(/^https:\/\//, '').replace(/\/$/, '');
 
 interface RowOptions {
   /** Префикс id строки (на главной — index-, чтобы не совпасть с секцией-витриной project-<slug>) */
@@ -807,6 +398,440 @@ const projectList = (list: Project[], t: T, level: 2 | 3, opts: RowOptions = {})
     list.map((p) => projectRow(p, t, level, opts)).join('\n')
   }\n</ul>`;
 
+const featuredOf = (c: RenderContext) => c.content.projects.filter((p) => p.featured);
+
+// ---------- витрина проектов (R29/R30) ----------
+
+/**
+ * Запасной кадр витрины (без WebGL, reduced motion, модель не загрузилась): img с размерами — без CLS.
+ * N6 (раунд 2): без src — адрес в data-src, страница ставит src, только когда кадр нужен (src/client/showcase.ts →
+ * armStills); при работающей сцене ≈1 МБ рендеров не грузится. Без JS — общий вид в <noscript>.
+ */
+function exhibitStill(img: ImageRef | undefined, kind: 'hero' | 'exploded' | 'action'): string {
+  if (!img) return '';
+  const a = { class: `exhibit__still exhibit__still--${kind}`, width: img.width, height: img.height, alt: '', loading: 'lazy', decoding: 'async', 'data-exhibit-still': kind };
+  const deferred = `<img${attrs({ ...a, 'data-src': img.src })}>`;
+  const { 'data-exhibit-still': _k, ...plain } = a;
+  return kind === 'hero' ? `${deferred}<noscript><img${attrs({ ...plain, src: img.src })}></noscript>` : deferred;
+}
+
+/** Кнопки репозитория: одна ссылка — «Репозиторий ↗»; несколько — по подписи каждой; нет — «Репозиторий скоро». */
+function exhibitRepo(p: Project, t: T): string {
+  const k = (s: string) => `project.${p.slug}.${s}`;
+  const a = (url: string, label: string) =>
+    `<a${attrs({ class: 'exhibit__repo', href: url, target: '_blank', rel: 'noopener', 'data-host': hostPath(url).split('/')[0] })}>${label}${newTab(t)} ${arrow('ne')}</a>`;
+  if (p.links.length > 1) return `<ul class="exhibit__repos">${p.links.map((l, i) => `<li>${a(l.url, tx(t, k(`link.${i}`)))}</li>`).join('')}</ul>`;
+  if (p.primaryRepo) return a(p.primaryRepo.url, tx(t, 'ui.repo'));
+  return tx(t, 'ui.repoSoon', 'span', { class: 'exhibit__soon' });
+}
+
+/**
+ * Секция-витрина проекта: высокая (EXHIBIT_HEIGHT_SVH), внутри липкий кадр на экран.
+ * Кадр: сцена (data-exhibit-stage — область, где WebGL рисует модель; запасные кадры внутри) +
+ * короткая подпись на плашке + шкала прогресса. Модель крутит и разбирает сцена по ctx.showcase.
+ */
+function exhibit(c: RenderContext, t: T, p: Project, i: number): string {
+  const k = (s: string) => `project.${p.slug}.${s}`;
+  const side = i % 2 === 0 ? 'left' : 'right'; // сторона текста; модель — с другой стороны
+  const a = c.assets.exhibits?.[p.slug];
+  const temporary = a?.temporary ?? p.media?.temporary ?? false;
+  const hasModel = Boolean(p.media);
+  const stills = `${exhibitStill(a?.hero, 'hero')}${exhibitStill(a?.exploded, 'exploded')}${exhibitStill(a?.action, 'action')}`;
+  const tags = p.tags.length ? `<ul class="exhibit__tags">${p.tags.map((g) => `<li class="exhibit__tag">${esc(g)}</li>`).join('')}</ul>` : '';
+  // R35: крупно — короткое название (1–2 строки), мелко — полное (пусто, если совпадает), одна строка-суть,
+  // статус и теги, кнопка; прогресс проекта — тонкая полоса внутри плашки
+  const copy = `${tx(t, k('shortTitle'), 'h3', { id: `exhibit-${p.slug}-title`, class: 'exhibit__title', 'data-flow': 'words' })}
+${tx(t, k('titleSub'), 'p', { class: 'exhibit__subtitle' })}
+${tx(t, k('lead'), 'p', { class: 'exhibit__lead', 'data-flow': 'lines' })}
+<div class="exhibit__meta" data-flow="item">${tx(t, `status.${p.status}`, 'span', { class: 'exhibit__status' })}${tags}</div>
+<div class="exhibit__actions" data-flow="item">${exhibitRepo(p, t)}${hasModel && temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'exhibit__temp' }) : ''}</div>
+<div class="exhibit__rail" aria-hidden="true"><span class="exhibit__progress"></span></div>`;
+  return `<article${attrs({
+    class: `exhibit exhibit--text-${side}`,
+    id: `project-${p.slug}`,
+    'aria-labelledby': `exhibit-${p.slug}-title`,
+    'data-exhibit': p.slug,
+    'data-side': side === 'left' ? '1' : '-1',
+    'data-model-state': hasModel ? (a?.model ? 'pending' : 'missing') : 'none',
+  })}>
+<div class="exhibit__frame">
+<div class="exhibit__stage" data-exhibit-stage aria-hidden="true">${stills || '<div class="exhibit__placeholder"></div>'}</div>
+<div class="exhibit__copy">${plate(side, copy, 'exhibit__plate')}</div>
+</div>
+</article>`;
+}
+
+// ---------- главная ----------
+
+function sectionOf(c: RenderContext, id: SectionId) {
+  return c.content.site.sections.find((x) => x.id === id)!;
+}
+
+const paras = (c: RenderContext, t: T, id: SectionId, cls = '') =>
+  sectionOf(c, id).body.map((_, i) => tx(t, `section.${id}.body.${i}`, 'p', { class: cls || null, 'data-flow': 'lines' })).join('\n');
+
+const sectionTitle = (t: T, id: SectionId, cls = 'h2') =>
+  tx(t, `section.${id}.title`, 'h2', { id: `${id}-title`, class: cls, 'data-flow': 'words' });
+
+function heroSection(c: RenderContext, t: T): string {
+  const { drone } = c.content;
+  const callouts = drone.callouts.map((co, i) => {
+    const id = typeof co.anchor === 'string' ? co.anchor.replace(/^anchor_/, '') : `c${i}`;
+    const value = co.value
+      ? tx(t, `callout.${i}.value`, 'span', { class: 'callout__value' })
+      : `${tx(t, `callout.${i}.value`, 'span', { class: 'callout__value', 'aria-hidden': 'true' })}${tx(t, 'ui.calloutPendingSr', 'span', { class: 'visually-hidden' })}`;
+    return `<div${attrs({ class: 'callout', 'data-callout': id, 'data-anchor': typeof co.anchor === 'string' ? co.anchor : JSON.stringify(co.anchor) })}><dt class="callout__label">${tx(t, `callout.${i}.label`)}</dt><dd class="callout__dd">${value}</dd></div>`;
+  }).join('');
+  const s = c.assets.stills;
+  const still = s
+    ? `<img${attrs({ class: 'drone__still', src: s.hero.src, width: s.hero.width, height: s.hero.height, alt: '', loading: 'lazy', decoding: 'async', 'data-drone-still': true, 'data-close-src': s.close.src })}>`
+    : '';
+  return `<section id="hero" class="section hero" aria-labelledby="hero-title" data-section="hero" data-text="left">
+<div class="hero__head" data-hero-name>
+<div class="hero__haze" aria-hidden="true"></div>
+<h1${attrs({ id: 'hero-title', class: 'hero__name', 'data-i18n': 'site.name' })}>${esc(t('site.name'))}</h1>
+${tx(t, 'site.role', 'p', { class: 'hero__role', 'data-flow': 'words' })}
+</div>
+${plate('left', paras(c, t, 'hero', 'hero__lead'), 'hero__plate')}
+<figure${attrs({ class: 'drone', 'aria-label': t('ui.droneFigure'), 'data-i18n-attr': 'aria-label:ui.droneFigure', 'data-drone-figure': true })}>
+<div class="drone__slot" data-drone-slot>${still}</div>
+<figcaption class="drone__caption" data-drone-caption>
+${drone.temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'drone__temp tag', 'data-drone-temp': true }) : ''}
+<button type="button" class="drone__closeup" data-closeup hidden aria-pressed="false">${tx(t, 'ui.closeUp', 'span', { 'data-closeup-label': true })}</button>
+</figcaption>
+<dl${attrs({ class: 'callouts', 'aria-label': t('ui.calloutsHeading'), 'data-i18n-attr': 'aria-label:ui.calloutsHeading', 'data-scene-callouts': true })}>${callouts}</dl>
+</figure>
+</section>`;
+}
+
+function fact70Section(c: RenderContext, t: T): string {
+  const s = sectionOf(c, 'fact70');
+  const anchors = s.anchors.length
+    ? `<p class="fact__anchors">${s.anchors.map((a, i) => `<a${attrs({ class: 'fact__anchor', href: `#project-${a.project}`, 'aria-label': t(`section.fact70.anchors.${i}.aria`), 'data-i18n-attr': `aria-label:section.fact70.anchors.${i}.aria` })}>${tx(t, `section.fact70.anchors.${i}.label`)} ${arrow('down')}</a>`).join('')}</p>`
+    : '';
+  const body = `${sectionTitle(t, 'fact70', 'statement')}
+${paras(c, t, 'fact70', 'subhead')}
+${anchors}`;
+  return wrapSection('fact70', body);
+}
+
+/**
+ * Проекты на главной (R29): заголовок → витрина (секция на каждый featured-проект) → компактный
+ * индекс «Все проекты» (все проекты, без описаний; на полной сборке — ещё ссылка на страницу проектов).
+ */
+function projectsSection(c: RenderContext, t: T): string {
+  const featured = featuredOf(c);
+  const head = `<div class="showcase__head">${plate('left', sectionTitle(t, 'projects'), 'showcase__plate')}</div>`;
+  const exhibits = featured.map((p, i) => exhibit(c, t, p, i)).join('\n');
+  const indexTitle = c.preview
+    ? tx(t, 'ui.allProjects', 'h3', { id: 'projects-index-title', class: 'showcase__index-title', 'data-flow': 'words' })
+    : `<h3 id="projects-index-title" class="showcase__index-title" data-flow="words">${routeLink(c, t, 'projects', 'ui.allProjects')}</h3>`;
+  const index = `<div class="showcase__index" aria-labelledby="projects-index-title" role="region">${plate('left', indexTitle, 'showcase__index-plate')}
+${ribbon(c, t)}</div>`;
+  return `<section id="projects" class="section showcase" aria-labelledby="projects-title" data-section="projects" data-text="wide" style="${showcaseVars()}">
+${head}
+<div class="showcase__list">
+${exhibits}
+</div>
+${index}
+</section>`;
+}
+
+// ---------- «Все проекты»: лента-дуга (R41) ----------
+
+/** Кегль типографской обложки (w × 0,12 = 36 px, меньше для длинных названий, не меньше 22 px; ≤ 5 строк). */
+const coverSize = (title: string) => (title.length <= 22 ? 36 : title.length <= 34 ? 31 : title.length <= 48 ? 27 : 23);
+
+function ribbonCard(c: RenderContext, t: T, p: Project, featured: Set<string>): string {
+  const k = (x: string) => `project.${p.slug}.${x}`;
+  const a = c.assets.exhibits?.[p.slug];
+  const img = a?.ribbon;
+  const hasModel = Boolean(img);
+  const toModel = featured.has(p.slug) && Boolean(p.media);
+  const temporary = hasModel && (a?.temporary ?? p.media?.temporary ?? false);
+  const id = `rc-${p.slug}`;
+  const titleInner = toModel
+    ? `<a${attrs({ href: `#project-${p.slug}`, class: 'ribbon__to-model' })}>${tx(t, k('title'))}${tx(t, 'ui.ribbonToModel', 'span', { class: 'visually-hidden' })}</a>`
+    : tx(t, k('title'));
+  const title = `<h4${attrs({ id, class: hasModel ? 'ribbon__title' : 'ribbon__title ribbon__title--cover' })}>${titleInner}</h4>`;
+  const lock = `<span class="ribbon__lock" aria-hidden="true"><span class="hud-corners"></span>${temporary ? tx(t, 'ui.droneTemporary', 'span', { class: 'ribbon__tab' }) : ''}</span>`;
+  const figure = hasModel
+    ? `<figure class="ribbon__figure" aria-hidden="true">${lock}<span class="ribbon__orbit"></span><img${attrs({ src: img!.src, srcset: img!.srcset, sizes: '(max-width: 767px) 78vw, 300px', width: img!.width, height: img!.height, alt: '', loading: 'lazy', decoding: 'async' })}></figure>`
+    : `<div class="ribbon__figure ribbon__figure--cover" style="--cover-fs:${coverSize(p.title[c.lang])}px">${lock}<span class="ribbon__cover-frame" aria-hidden="true"></span>${title}${tx(t, 'ui.ribbonNoModel', 'span', { class: 'visually-hidden' })}</div>`;
+  const kind = p.links.length > 1 ? 'many' : p.primaryRepo ? 'repo' : 'none';
+  let act: string;
+  if (kind === 'repo') {
+    act = `<a${attrs({ class: 'ribbon__repo', href: p.primaryRepo!.url, target: '_blank', rel: 'noopener', 'data-host': hostPath(p.primaryRepo!.url).split('/')[0] })}>${tx(t, 'ui.repo', 'span', { class: 'ribbon__repo-label', 'aria-hidden': 'true' })}${tx(t, k('repoAria'), 'span', { class: 'visually-hidden' })}${newTab(t)} ${arrow('ne')}</a>`;
+  } else if (kind === 'many') {
+    const listId = `rc-links-${p.slug}`;
+    act = `<button${attrs({ type: 'button', class: 'ribbon__toggle', 'aria-expanded': 'true', 'aria-controls': listId, 'data-disclosure': true, hidden: true })}>${tx(t, k('reposCount'))} ${arrow('down', 'project__chevron')}</button>
+<div class="project__drawer ribbon__drawer" data-drawer><ul${attrs({ class: 'project__links', id: listId })}>${p.links
+      .map((l, i) => `<li><a${attrs({ href: l.url, target: '_blank', rel: 'noopener', 'data-kind': l.kind, 'data-host': hostPath(l.url).split('/')[0] })}>${tx(t, k(`link.${i}`))}${newTab(t)} ${arrow('ne')}</a></li>`)
+      .join('')}</ul></div>`;
+  } else {
+    act = tx(t, 'ui.repoSoon', 'span', { class: 'ribbon__soon caption' });
+  }
+  const tags = p.tags.length ? `<ul class="chips ribbon__chips">${p.tags.map((g) => `<li class="chip">${esc(g)}</li>`).join('')}</ul>` : '';
+  return `<li${attrs({ class: 'ribbon__card', 'data-slug': p.slug, 'data-model': hasModel ? '1' : '0', 'data-kind': kind })}>
+<article aria-labelledby="${id}">
+${figure}
+<div class="ribbon__tag">
+${hasModel ? title : ''}
+${tx(t, k('ribbonPos'), 'p', { class: 'visually-hidden' })}
+${tx(t, `status.${p.status}`, 'p', { class: 'ribbon__status caption' })}
+${tags}
+<div class="ribbon__act">${act}</div>
+</div>
+</article>
+</li>`;
+}
+
+function ribbon(c: RenderContext, t: T): string {
+  const featured = new Set(featuredOf(c).map((p) => p.slug));
+  const list = ribbonOrder(c.content.projects);
+  return `<div class="ribbon" data-ribbon data-plate="ribbon">
+<ul${attrs({ class: 'ribbon__track', tabindex: '0', 'aria-label': t('ui.ribbonTrackAria'), 'data-i18n-attr': 'aria-label:ui.ribbonTrackAria', 'data-ribbon-track': true, 'data-lenis-prevent-horizontal': true })}>
+${list.map((p) => ribbonCard(c, t, p, featured)).join('\n')}
+</ul>
+<div class="ribbon__controls" data-ribbon-controls hidden>
+<button${attrs({ type: 'button', class: 'ribbon__btn', 'data-ribbon-prev': true, 'aria-label': t('ui.ribbonPrev'), 'data-i18n-attr': 'aria-label:ui.ribbonPrev' })}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12H4m6-6-6 6 6 6"/></svg></button>
+<button${attrs({ type: 'button', class: 'ribbon__btn', 'data-ribbon-next': true, 'aria-label': t('ui.ribbonNext'), 'data-i18n-attr': 'aria-label:ui.ribbonNext' })}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+<span class="ribbon__rail" aria-hidden="true"><span class="ribbon__runner" data-ribbon-runner></span></span>
+</div>
+</div>`;
+}
+
+// ---------- навыки: орбиты вокруг дрона (R41, R45) ----------
+
+const n1 = (v: number) => Math.round(v * 10) / 10;
+/** Единицы коробки 1440 → cqw (ширина коробки = 100cqw) */
+const cq = (v: number) => `${((v / SKILLS_BOX.w) * 100).toFixed(3)}cqw`;
+
+/** Значения группы чипами: короткие формы копирайтера (chips) или части value (если на обоих языках поровну). */
+function skillChips(c: RenderContext, t: T, g: Section['groups'][number], i: number): string {
+  const k = `section.skills.groups.${i}`;
+  if (g.chips?.length) return g.chips.map((_, j) => tx(t, `${k}.chip.${j}`, 'li', { class: 'chip' })).join('');
+  const parts = splitPair(g.value.ru, g.value.en);
+  return parts
+    ? parts[c.lang].map((_, j) => tx(t, `${k}.part.${j}`, 'li', { class: 'chip' })).join('')
+    : tx(t, `${k}.value`, 'li', { class: 'chip' });
+}
+
+/** SVG прибора: орбиты, пеленги, луч, отвесы и узлы (aria-hidden; координаты коробки 1440×900). */
+function orbitSvg(nodes: SkillNode[]): string {
+  const { x: cx, y: cy } = SKILLS_CENTER;
+  const rings = (['outer', 'inner'] as const).map((o) => {
+    const { rx, ry } = SKILLS_ORBITS[o];
+    const d = ellipsePath(cx, cy, rx, ry);
+    const len = Math.ceil(ellipseLength(rx, ry));
+    // прорисовка пунктира — маской (сплошная копия-маска рисуется stroke-dashoffset, пунктир под ней); без JS маска открыта
+    return `<mask id="orbit-mask-${o}" maskUnits="userSpaceOnUse" x="0" y="0" width="${SKILLS_BOX.w}" height="${SKILLS_BOX.h}"><path class="orbit-ring__mask" d="${d}" stroke="#fff" stroke-width="8" fill="none" stroke-dasharray="${len}" stroke-dashoffset="0" data-len="${len}"/></mask><g class="orbit-ring" data-ring="${o}" mask="url(#orbit-mask-${o})"><path class="orbit-ring__halo" d="${d}"/><path class="orbit-ring__line" d="${d}"/></g>`;
+  }).join('');
+  const { rx, ry } = SKILLS_ORBITS.outer;
+  const ticks: string[] = [];
+  for (let a = 0; a < 360; a += 15) {
+    const major = a % 45 === 0;
+    const r = (a * Math.PI) / 180;
+    const ux = Math.cos(r);
+    const uy = Math.sin(r);
+    const len = major ? 16 : 8;
+    const x0 = cx + rx * ux;
+    const y0 = cy + ry * uy;
+    ticks.push(`<line${attrs({ x1: n1(x0 - (ux * len) / 2), y1: n1(y0 - (uy * len * ry) / rx / 2), x2: n1(x0 + (ux * len) / 2), y2: n1(y0 + (uy * len * ry) / rx / 2), class: major ? 'is-major' : null })}/>`);
+  }
+  // луч: клин 24° в «круговом» пространстве, сжатый по y до эллипса внешней орбиты
+  const R = rx + 30;
+  const w = (12 * Math.PI) / 180;
+  const beam = `<g class="orbit-beam" transform="translate(${cx} ${cy}) scale(1 ${n1((ry / rx) * 1000) / 1000})"><g class="orbit-beam__rot" data-beam><path d="M0 0L${n1(R * Math.cos(-w))} ${n1(R * Math.sin(-w))}A${R} ${R} 0 0 1 ${n1(R * Math.cos(w))} ${n1(R * Math.sin(w))}Z" fill="url(#orbit-beam-grad)"/></g></g>`;
+  const leads = nodes.map((n, i) => `<line class="orbit-lead" data-node="${i}" x1="${n1(n.x)}" y1="${n1(n.y)}" x2="${n1(n.x)}" y2="${n1(n.tagEdgeY)}"/>`).join('');
+  const dots = nodes.map((n, i) => `<g class="orbit-node" data-node="${i}" data-orbit="${n.orbit}" data-angle="${n.angleDeg}" transform="translate(${n1(n.x)} ${n1(n.y)})"><circle class="orbit-node__pulse" r="16"/><circle class="orbit-node__pulse orbit-node__pulse--2" r="27"/><circle class="orbit-node__halo" r="7.5"/><circle class="orbit-node__ring" r="5.5"/><circle class="orbit-node__core" r="4"/>${n.orbit === 'outer' ? '<circle class="orbit-node__mid" r="1.6"/>' : ''}</g>`).join('');
+  return `<svg class="skills-orbit__rings" viewBox="0 0 ${SKILLS_BOX.w} ${SKILLS_BOX.h}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+<defs><linearGradient id="orbit-beam-grad" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#ff4f00" stop-opacity="0"/><stop offset="0.55" stop-color="#ff4f00" stop-opacity="0.08"/><stop offset="1" stop-color="#ff4f00" stop-opacity="0.22"/></linearGradient></defs>
+${rings}<g class="orbit-ticks">${ticks.join('')}</g>${beam}<g class="orbit-leads">${leads}</g><g class="orbit-nodes">${dots}</g>
+</svg>`;
+}
+
+function skillsSection(c: RenderContext, t: T): string {
+  const s = sectionOf(c, 'skills');
+  const nodes = layoutSkillNodes(s.groups);
+  const tags = nodes.map((n, i) => {
+    const g = s.groups[n.group]!;
+    const pos = n.tag === 'up'
+      ? `--tx:${cq(n.tagX)};--tw:${cq(n.tagW)};--tb:${cq(SKILLS_BOX.h - n.tagEdgeY)}`
+      : `--tx:${cq(n.tagX)};--tw:${cq(n.tagW)};--tt:${cq(n.tagEdgeY)}`;
+    return `<div${attrs({ class: `orbit-tag orbit-tag--${n.tag}`, 'data-orbit': n.orbit, 'data-node': String(i), 'data-flow': 'item', style: pos })}><span class="hud-corners" aria-hidden="true"></span>${tx(t, `section.skills.groups.${n.group}.label`, 'dt', { class: 'caption orbit-tag__label' })}<dd><ul class="chips">${skillChips(c, t, g, n.group)}</ul></dd></div>`;
+  });
+  // в DOM: внутренняя орбита, затем внешняя (порядок чтения); подписи орбит — заголовками колонок списка
+  const inner = nodes.map((n, i) => (n.orbit === 'inner' ? tags[i] : '')).join('');
+  const outer = nodes.map((n, i) => (n.orbit === 'outer' ? tags[i] : '')).join('');
+  const olabel = (o: 'inner' | 'outer') => (s.orbitLabel ? tx(t, `section.skills.orbit.${o}`, 'p', { class: `orbit-col__label orbit-col__label--${o}`, 'aria-hidden': 'true' }) : '');
+  const still = c.assets.stills
+    ? `<img${attrs({ class: 'skills-orbit__still', src: c.assets.stills.hero.src, width: c.assets.stills.hero.width, height: c.assets.stills.hero.height, alt: '', loading: 'lazy', decoding: 'async' })}>`
+    : '';
+  return `<section${attrs({ id: 'skills', class: 'section skills-orbit', 'aria-labelledby': 'skills-title', 'data-section': 'skills', 'data-text': SECTION_LAYOUT.skills.text })}>
+<div class="skills-orbit__frame">
+<div class="skills-orbit__head">${plate('left', sectionTitle(t, 'skills'), 'skills-orbit__plate')}</div>
+<div class="skills-orbit__stage" data-skills-stage>
+<div class="skills-orbit__instrument" aria-hidden="true">${orbitSvg(nodes)}${still}<i class="skills-orbit__drone" data-drone-station="skills"></i></div>
+<div class="skills-orbit__groups" data-plate="skills"><div class="skills-orbit__bg" aria-hidden="true"></div><div class="orbit-col orbit-col--inner">${olabel('inner')}<dl class="orbit-col__list">${inner}</dl></div><div class="orbit-col orbit-col--outer">${olabel('outer')}<dl class="orbit-col__list">${outer}</dl></div></div>
+</div>
+</div>
+</section>`;
+}
+
+// ---------- опыт и образование: маршрут полёта (R41) ----------
+
+/** Колонки карточек по порядку вех (сетка 12): техник 5–8, заведующий 8–12, колледж 9–12, ДПО 6–10. */
+const ROUTE_COLS: Array<[number, number]> = [[5, 9], [8, 13], [9, 13], [6, 11]];
+
+interface Waypoint { id: 'experience' | 'education'; i: number; e: Section['entries'][number] }
+
+function waypointHtml(c: RenderContext, t: T, w: Waypoint, k: number, branch: boolean): string {
+  const key = `section.${w.id}.entries.${w.i}`;
+  const [c0, c1] = ROUTE_COLS[k % ROUTE_COLS.length]!;
+  const e = w.e;
+  const date = e.marker ? tx(t, `${key}.marker`, 'span', { class: 'waypoint__date', 'aria-hidden': 'true' }) : '';
+  const now = e.current
+    ? `${tx(t, 'ui.now', 'span', { class: 'waypoint__now', 'aria-hidden': 'true' })}${tx(t, 'ui.nowSr', 'span', { class: 'visually-hidden' })}`
+    : '';
+  const titleId = `wp-${w.id}-${w.i}`;
+  let body: string;
+  if (e.tags.length) {
+    const rows = e.tags.map((tg, j) => `<div class="route__tag-row">${tx(t, `${key}.tags.${j}.label`, 'dt', { class: 'caption' })}<dd><ul class="chips">${tg.items.map((_, m) => tx(t, `${key}.tags.${j}.item.${m}`, 'li', { class: 'chip' })).join('')}</ul></dd></div>`).join('');
+    const listId = `${titleId}-more`;
+    const more = e.items.length
+      ? `<button${attrs({ type: 'button', class: 'waypoint__more', 'aria-expanded': 'true', 'aria-controls': listId, 'data-disclosure': true, hidden: true })}>${tx(t, 'ui.detailsMore', 'span', { class: 'waypoint__more-open' })}${tx(t, 'ui.detailsLess', 'span', { class: 'waypoint__more-close' })} ${arrow('down', 'waypoint__chevron')}</button>
+<div class="waypoint__drawer" data-drawer><ul${attrs({ class: 'lines', id: listId })}>${e.items.map((_, j) => tx(t, `${key}.items.${j}`, 'li', { class: 'lines__item' })).join('')}</ul></div>`
+      : '';
+    body = `<dl class="route__tags">${rows}</dl>${more}`;
+  } else if (e.items.length === 1) {
+    body = tx(t, `${key}.items.0`, 'p', { class: 'waypoint__text' });
+  } else {
+    body = e.items.length ? `<ul class="lines">${e.items.map((_, j) => tx(t, `${key}.items.${j}`, 'li', { class: 'lines__item' })).join('')}</ul>` : '';
+  }
+  return `<li${attrs({ class: 'waypoint', 'data-waypoint': String(k), 'data-now': e.current ? '' : null, 'data-branch': branch ? '' : null, 'data-hollow': e.marker ? null : '', style: `--c0:${c0};--c1:${c1}` })}>
+<span class="waypoint__pin" aria-hidden="true"><span class="waypoint__tick"></span><span class="waypoint__mark"></span>${date}</span>
+<article${attrs({ class: 'waypoint__card', 'aria-labelledby': titleId, 'data-plate': 'route', 'data-flow': 'item' })}>
+<div class="waypoint__bg" aria-hidden="true"></div>
+${tx(t, `${key}.title`, 'h3', { id: titleId, class: 'waypoint__title' })}
+${e.period ? `<p class="waypoint__period caption">${tx(t, `${key}.period`)}${now}</p>` : now ? `<p class="waypoint__period caption">${now}</p>` : ''}
+${body}
+</article>
+</li>`;
+}
+
+/**
+ * Опыт и образование одним маршрутом: обёртка .route-band (якоря #experience / #education на месте),
+ * вехи по хронологии (опыт в site.json — новое сверху, здесь переворачиваем). Линию, самолётик и вспышки
+ * строит клиент (src/client/route.ts) по центрам .waypoint__mark; без JS — вехи и карточки, линия CSS.
+ */
+function routeBand(c: RenderContext, t: T, ids: Array<'experience' | 'education'>): string {
+  const wpsOf = (id: 'experience' | 'education'): Waypoint[] => {
+    const list = sectionOf(c, id).entries.map((e, i) => ({ id, i, e }));
+    return id === 'experience' ? list.reverse() : list;
+  };
+  const hasDated = ids.some((id) => wpsOf(id).some((w) => w.e.marker));
+  let k = 0;
+  const list = (id: 'experience' | 'education') => {
+    const aria = id === 'experience' ? 'ui.routeExperienceAria' : 'ui.routeEducationAria';
+    return `<ol${attrs({ class: 'route__list', 'aria-label': t(aria), 'data-i18n-attr': `aria-label:${aria}` })}>${wpsOf(id).map((w) => waypointHtml(c, t, w, k++, hasDated && !w.e.marker)).join('\n')}</ol>`;
+  };
+  const head = (id: 'experience' | 'education') => {
+    const org = id === 'experience' && sectionOf(c, id).org ? `\n${tx(t, 'section.experience.org', 'p', { class: 'subhead', 'data-flow': 'lines' })}` : '';
+    return `${sectionTitle(t, id)}${org}`;
+  };
+  const sec = (id: 'experience' | 'education') => {
+    const side = SECTION_LAYOUT[id].text;
+    return `<section${attrs({ id, class: `section route-sec route-sec--${id} section--${side}`, 'aria-labelledby': `${id}-title`, 'data-section': id, 'data-text': side })}>
+${plate(side, head(id), 'route-sec__plate')}
+${paras(c, t, id)}
+${list(id)}
+</section>`;
+  };
+  return `<div class="route-band" data-route-band>
+<svg class="route" aria-hidden="true" focusable="false" data-route-svg></svg>
+<span class="route__plane" aria-hidden="true" data-route-plane><svg viewBox="-16 -10 30 20" focusable="false"><path d="M13 0L-6-8.5l3 7.3H-11l-2.6-3.3H-15l1.6 4.5L-15 4.9h1.4l2.6-3.3h8L-6 8.5z"/></svg></span>
+${ids.map(sec).join('\n')}
+</div>`;
+}
+
+// ---------- контакты: каналы связи (R41) ----------
+
+/** Ф3: место переноса адреса — только после «@» и «/» (не в начале и не в конце строки), никогда посреди слова. */
+export const breakAfterSeparators = (value: string): string => esc(value).replace(/(?<=.)([@/])(?=.)/g, '$1<wbr>');
+
+function contactsSection(c: RenderContext, t: T): string {
+  const { contacts, links } = c.content.site;
+  const rows: Array<{ label: string; value: string; href: string; external: boolean }> = [];
+  const tg = contacts.telegram.value;
+  if (contacts.email.value) rows.push({ label: tx(t, 'ui.email'), value: contacts.email.value, href: `mailto:${contacts.email.value}`, external: false });
+  if (tg) rows.push({ label: 'Telegram', value: `@${tg.replace(/\/$/, '').split('/').pop()}`, href: tg, external: true });
+  rows.push({ label: 'GitHub', value: hostPath(links.github), href: links.github, external: true });
+  rows.push({ label: 'GitFlic', value: hostPath(links.gitflic), href: links.gitflic, external: true });
+  const items = rows.map((r, i) => `<li data-flow="item"><a${attrs({
+    class: 'channel', href: r.href, target: r.external ? '_blank' : null, rel: r.external ? 'me noopener' : null,
+    'data-host': r.external ? hostPath(r.href).split('/')[0] : null, style: `--i:${rows.length - 1 - i};--chars:${r.value.length}`,
+  })}><span class="hud-corners" aria-hidden="true"></span><span class="channel__label caption">${r.label}</span><span class="channel__line"><span class="channel__value">${breakAfterSeparators(r.value)}</span>${r.external ? `${newTab(t)} ${arrow('ne')}` : tx(t, 'ui.mailtoHint', 'span', { class: 'visually-hidden' })}</span></a></li>`).join('');
+  const pdf = pdfLink(c, t, 'ui.resumePdf', 'channel-pdf');
+  return `<section${attrs({ id: 'contacts', class: 'section section--center contacts-sec', 'aria-labelledby': 'contacts-title', 'data-section': 'contacts', 'data-text': SECTION_LAYOUT.contacts.text })}>
+${plate('center', `${sectionTitle(t, 'contacts')}
+<ul${attrs({ class: 'channels', 'aria-label': t('ui.channelsAria'), 'data-i18n-attr': 'aria-label:ui.channelsAria' })}>${items}</ul>
+${pdf ? `<p class="channel-pdf-row" data-flow="item">${pdf}</p>` : ''}`, 'contacts-sec__plate')}
+</section>`;
+}
+
+function wrapSection(id: SectionId, body: string): string {
+  const side = SECTION_LAYOUT[id].text;
+  return `<section${attrs({ id, class: `section section--${side}`, 'aria-labelledby': `${id}-title`, 'data-section': id, 'data-text': side })}>
+${plate(side, body)}
+</section>`;
+}
+
+const SECTION_RENDER: Record<SectionId, (c: RenderContext, t: T) => string> = {
+  hero: heroSection,
+  fact70: fact70Section,
+  projects: projectsSection,
+  skills: skillsSection,
+  experience: (c, t) => routeBand(c, t, ['experience']),
+  education: (c, t) => routeBand(c, t, ['education']),
+  contacts: contactsSection,
+};
+
+/** Главная: секции по порядку site.json; опыт и образование подряд — один маршрут (.route-band). */
+function homeMain(c: RenderContext, t: T) {
+  const ids = c.content.site.sections.map((s) => s.id);
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i]!;
+    if (id === 'experience' && ids[i + 1] === 'education') { out.push(routeBand(c, t, ['experience', 'education'])); i++; continue; }
+    out.push(SECTION_RENDER[id](c, t));
+  }
+  return out.join('\n');
+}
+
+// ---------- проекты и авторы ----------
+
+function projectsMain(c: RenderContext, t: T) {
+  // H1 — короткий «Все проекты», title вкладки — с именем (Ф7)
+  return `<section class="section section--wide page" aria-labelledby="page-title">
+${plate('wide', `${tx(t, 'ui.allProjects', 'h1', { id: 'page-title', class: 'h2', 'data-flow': 'words' })}
+${projectList(c.content.projects, t, 2)}
+<p class="projects__more">${routeLink(c, t, 'home', 'ui.home')}</p>`)}
+</section>`;
+}
+
+function creditsMain(c: RenderContext, t: T) {
+  return `<section class="section section--left page" aria-labelledby="page-title">
+${plate('left', `${tx(t, 'ui.credits', 'h1', { id: 'page-title', class: 'h2', 'data-flow': 'words' })}
+${creditsBody(c, t, 2)}`)}
+</section>`;
+}
+
+export function renderPage(c: RenderContext): string {
+  const t = translator(buildDictionaries(c.content)[c.lang]);
+  const main = c.route === 'home' ? homeMain(c, t) : c.route === 'projects' ? projectsMain(c, t) : creditsMain(c, t);
+  return layout(c, main);
+}
 
 // ---------- корень, 404, sitemap, robots ----------
 
@@ -821,9 +846,10 @@ function bilingualShell(c: RenderContext, title: string, headExtra: string, body
 ${c.assets.styles.map((h) => `<link rel="stylesheet"${attrs({ href: h })}>`).join('\n')}
 ${headExtra}
 </head>
-<body class="theme-day">
+<body>
+<div class="sky" aria-hidden="true"></div>
 <main id="main" class="lang-choice">
-<div class="lang-choice__sheet">${body}</div>
+${plate('center', body)}
 </main>
 </body>
 </html>

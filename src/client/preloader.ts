@@ -47,8 +47,7 @@ const now = () => performance.now() / 1000;
 export const fill = (s: string, vars: Record<string, string | number>) => s
   .replace(/,?\s*\{(\w+)\}\s*(KB|КБ|%)/g, (m, k: string) => (vars[k] === undefined || vars[k] === '' ? '' : m))
   .replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
-/** Метка [мс]: внутри — неразрывные пробелы, чтобы перенос строки (В2) не разрывал её */
-const stamp = () => `[${String(Math.round(performance.now())).padStart(4, '\u00a0')}\u00a0ms] `;
+const stamp = () => `[${String(Math.round(performance.now())).padStart(4, ' ')} ms] `;
 const wait = (s: number) => new Promise<void>((r) => window.setTimeout(r, s * 1000));
 
 export function startPreloader(o: PreloaderOptions): Preloader {
@@ -58,8 +57,6 @@ export function startPreloader(o: PreloaderOptions): Preloader {
   const skipBtn = o.root.querySelector<HTMLButtonElement>('[data-preloader-skip]');
   const cursor = document.createElement('span');
   cursor.className = 'preloader__cursor';
-  // В2: неразрывный пробел — курсор переносится вместе с последним словом, а не один на новую строку
-  cursor.textContent = '\u00a0';
 
   const queue: string[] = [];
   const seen = new Set<PreloaderEvent>();
@@ -86,19 +83,14 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     if (pct) pct.textContent = `${Math.round(f * 100)}\u00a0%`;
   };
 
-  // О1/В2 (v3.1): строка лога не обрезается — длинная переносится по словам внутри панели (white-space: pre-wrap);
-  // курсор — внутри текущей строки, сразу после текста (в конце последней строки переноса); старые строки уходят вверх
+  // HUD-панель (раунд 2): видно последние строки, старые уходят вверх под маску
   const follow = () => { log.scrollTop = log.scrollHeight; };
-  /** Строка: <span.preloader__line><span.preloader__text>текст</span><курсор></span> */
   const newLine = () => {
     const line = document.createElement('span');
     line.className = 'preloader__line';
-    const text = document.createElement('span');
-    text.className = 'preloader__text';
-    line.append(text, cursor);
-    log.append(line);
+    log.append(line, cursor);
     follow();
-    return text;
+    return line;
   };
 
   const typeLine = async (text: string) => {
@@ -118,7 +110,7 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     printing = true;
     while (queue.length) {
       if (!firstCharAt) firstCharAt = now();
-      const first = log.childElementCount === 0;
+      const first = log.childElementCount <= 1;
       const text = queue.shift()!;
       const isReady = text.endsWith(o.lines.ready ?? '\u0000');
       if ((queue.length === 0 || first || isReady) && !o.reduced && !skipped) await typeLine(text);
@@ -179,9 +171,10 @@ export function startPreloader(o: PreloaderOptions): Preloader {
     cursor.remove();
     const each = Math.min(M.preloader.foldEach, M.preloader.foldMax / Math.max(1, lines.length - 1));
     const short = skipped || o.repeat;
-    // v3.1: строки гаснут снизу вверх, затем лист лоадера уходит (прозрачность — фон непрозрачный, размытия нет)
-    tl.to(lines.slice(-7), { opacity: 0, duration: M.short, ease: 'exit', stagger: each }, short ? 0 : M.preloader.hold)
-      .to(o.root, { opacity: 0, duration: short ? 0.3 : 0.45, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2);
+    // мир под прелоадером уже виден (раунд 2): гаснут строки, HUD-панель уезжает за левый край — только transform
+    // (opacity предка убрала бы размытие панели, README «backdrop root»); дрон в это время уже влетает
+    tl.to(lines.slice(-7), { y: '-0.6em', opacity: 0, duration: M.short, ease: 'exit', stagger: each }, short ? 0 : M.preloader.hold)
+      .to(o.root.querySelector('.preloader__plate'), { xPercent: -135, duration: short ? 0.4 : 0.6, ease: 'exit' }, short ? 0.1 : M.preloader.hold + 0.2);
   };
 
   // ---- пропуск ----

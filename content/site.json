@@ -7,21 +7,6 @@
     "ru": "Embedded-разработчик и проектировщик печатных плат",
     "en": "Embedded developer and PCB designer"
   },
-  "person": {
-    "surname": {
-      "ru": "Терсков",
-      "en": "Terskov"
-    },
-    "givenNames": {
-      "ru": "Александр Ильич",
-      "en": "Aleksandr Ilyich"
-    },
-    "birthDate": "2006-09-04",
-    "education": {
-      "ru": "среднее профессиональное",
-      "en": "secondary vocational"
-    }
-  },
   "meta": {
     "home": {
       "title": {
@@ -791,18 +776,6 @@
   "credits": [
     {
       "item": {
-        "ru": "Шрифты OpenGost Type A и Type B (надписи по ГОСТ 2.304)",
-        "en": "OpenGost Type A and Type B typefaces (GOST 2.304 lettering)"
-      },
-      "author": "Nikita Volchenkov, Valek Filippov",
-      "license": {
-        "ru": "SIL Open Font License 1.1",
-        "en": "SIL Open Font License 1.1"
-      },
-      "url": "https://bitbucket.org/fat_angel/opengostfont"
-    },
-    {
-      "item": {
         "ru": "Шрифт Commissioner",
         "en": "Commissioner typeface"
       },
@@ -812,6 +785,18 @@
         "en": "SIL Open Font License 1.1"
       },
       "url": "https://github.com/google/fonts/blob/main/ofl/commissioner/OFL.txt"
+    },
+    {
+      "item": {
+        "ru": "Шрифт PT Mono (лог загрузки)",
+        "en": "PT Mono typeface (loading log)"
+      },
+      "author": "ParaType",
+      "license": {
+        "ru": "SIL Open Font License 1.1",
+        "en": "SIL Open Font License 1.1"
+      },
+      "url": "https://github.com/google/fonts/blob/main/ofl/ptmono/OFL.txt"
     },
     {
       "item": {

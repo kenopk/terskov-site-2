@@ -1,47 +1,33 @@
 /**
  * Шаг сборки сцены (вызывается из npm run build / build:preview, см. docs/requests/scene.md п. 3):
- * перерисовывает запасные кадры окна «Вид А» и постеры страницы (scripts/scene/render-frames.ts), только если
- * изменился рисунок или его параметры — по хешу исходников в assets/images/view-a/frames.hash. Иначе ≈0 с.
- * (Прежний CPU-рендер фото-неба v2 — scripts/scene/render-fallback.mjs — в сборке больше не участвует, приёмка v3.1 В1.)
+ * перерисовывает постеры неба (scripts/scene/render-fallback.mjs), только если изменились пресеты,
+ * шейдер-двойник или шум — по хешу исходников в assets/images/sky/sky.hash. Иначе ничего не делает (≈0 с).
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FRAME_MODES, FRAME_SHAPES, FRAME_STEPS, FRAME_WIDTHS, type FrameShape, frameName } from '../../src/scene/frames/frames.ts';
-import { renderFrames } from './render-frames.ts';
 
-const SOURCES = ['src/scene/frames/frames.ts', 'src/scene/frames/art.ts', 'scripts/scene/render-frames.ts'];
-const POSTERS = ['sky-1920.webp', 'sky-1280.webp', 'sky-390x844.webp'];
+const SOURCES = ['src/scene/sky/presets.ts', 'src/scene/sky/sky-model.ts', 'src/scene/sky/noise.ts', 'scripts/scene/render-fallback.mjs'];
+const OUTPUTS = ['sky-1920.webp', 'sky-1280.webp', 'sky-390x844.webp'];
 
-export function framesSourceHash(root: string): string {
+export function skySourceHash(root: string): string {
   const h = createHash('sha256');
   for (const f of SOURCES) h.update(readFileSync(join(root, f)));
   return h.digest('hex').slice(0, 16);
 }
 
-export function frameFiles(): string[] {
-  const out: string[] = [];
-  for (const step of FRAME_STEPS)
-    for (const mode of FRAME_MODES)
-      for (const shape of Object.keys(FRAME_SHAPES) as FrameShape[]) for (const w of FRAME_WIDTHS) out.push(frameName(step, mode, shape, w));
-  return out;
-}
-
 export default async function buildScene(root: string): Promise<void> {
-  const dir = join(root, 'assets/images/view-a');
-  const stamp = join(dir, 'frames.hash');
-  const hash = framesSourceHash(root);
-  const fresh =
-    existsSync(stamp) &&
-    readFileSync(stamp, 'utf8').trim() === hash &&
-    frameFiles().every((f) => existsSync(join(dir, f))) &&
-    POSTERS.every((f) => existsSync(join(root, 'assets/images/sky', f)));
+  const dir = join(root, 'assets/images/sky');
+  const stamp = join(dir, 'sky.hash');
+  const hash = skySourceHash(root);
+  const fresh = existsSync(stamp) && readFileSync(stamp, 'utf8').trim() === hash && OUTPUTS.every((f) => existsSync(join(dir, f)));
   if (fresh) {
-    console.log('✔ «Вид А»: запасные кадры актуальны');
+    console.log('✔ небо: постеры актуальны');
     return;
   }
-  console.log('… «Вид А»: рисую запасные кадры (чертёж → WebP, ≈10 с)');
-  const r = await renderFrames(root);
+  console.log('… небо: перерисовываю постеры (CPU-рендер шейдера, ≈30 с)');
+  const r = spawnSync(process.execPath, [join(root, 'scripts/scene/render-fallback.mjs')], { cwd: root, stdio: 'inherit' });
+  if (r.status !== 0) throw new Error('scene: render-fallback.mjs завершился с ошибкой');
   writeFileSync(stamp, `${hash}\n`);
-  console.log(`✔ «Вид А»: ${r.files} кадров, ${(r.bytes / 1024).toFixed(0)} КБ`);
 }

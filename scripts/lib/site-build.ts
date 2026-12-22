@@ -21,7 +21,6 @@ import { type BuildConfig, resolveConfig } from './config.ts';
 import { readContent } from './content-fs.ts';
 import { generateImages, srcset } from './images.ts';
 import { previewDroneModel, projectMedia } from './project-media.ts';
-import { certificateAssets } from './certificates.ts';
 
 export type BuildMode = 'full' | 'preview';
 
@@ -225,19 +224,14 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
   const withModel = Object.values(exhibits).filter((x) => x.model).length;
   log(`✔ витрина: ${Object.keys(exhibits).length} проектов с моделью в project.json, файлов моделей: ${withModel}${preview ? ' (как .gltf.json)' : ''}`);
 
-  const certificates = await certificateAssets(content, { root, outDir, base: config.base, preview, warn: log });
-  log(`✔ документы об образовании: ${Object.keys(certificates).length} из ${content.certificates.length}${preview ? ' (без PDF)' : ', PDF — по кнопке «Открыть PDF»'}`);
-
-  // preload: OpenGost Type B (основной шрифт надписей, концепт v3.1 §3); Commissioner и Type A — по CSS
-  const fonts = (entry.assets ?? []).filter((a) => /OpenGostTypeB-Regular.*\.ttf$/.test(basename(a)));
+  const fonts = (entry.assets ?? []).filter((a) => /commissioner-(latin|cyrillic)-standard.*\.woff2$/.test(basename(a)));
   const assets: RenderContext['assets'] = {
     scripts: [config.base + entry.file],
     styles: (entry.css ?? []).map((c) => config.base + c),
-    preload: fonts.map((f) => ({ href: config.base + f, as: 'font' as const, type: 'font/ttf' })),
+    preload: fonts.map((f) => ({ href: config.base + f, as: 'font' as const, type: 'font/woff2' })),
     poster,
     stills,
     exhibits,
-    certificates,
   };
   const ctx: RenderContext = { content, config, assets, lang: 'ru', route: 'home', preview };
 
@@ -257,10 +251,10 @@ export async function buildSite(opts: { root?: string; mode: BuildMode; env?: Re
     write(join(outDir, 'robots.txt'), renderRobots(config));
     write(join(outDir, '.nojekyll'), '');
     log('✔ HTML: ru/en × главная, проекты, авторы + корень, 404, sitemap, robots');
-    // PDF-резюме в стиле листа v3.1: scripts/resume/resume.ts. Портрет владельца берётся готовым
+    // PDF-резюме в стиле сайта (R39): scripts/resume/resume.ts. Портрет владельца берётся готовым
     // (assets/images/owner/portrait.png) и попадает ТОЛЬКО в PDF — в dist/assets его нет.
     for (const lang of LANGS) await renderStyledResume({ root, lang, outFile: join(outDir, `resume-${lang}.pdf`), siteUrl: config.siteUrl });
-    log('✔ PDF: resume-ru.pdf, resume-en.pdf (лист v3.1)');
+    log('✔ PDF: resume-ru.pdf, resume-en.pdf (стиль сайта)');
   }
 
   // Вес до загрузки модели (ТЗ ≤ 1,5 МБ): HTML главной + все JS/CSS/шрифты из static/ (включая чанк сцены) + постер

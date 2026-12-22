@@ -10,33 +10,6 @@
  * v6 (нижние секции, R45; всё необязательно, version по-прежнему 4): layout.droneStations (или разметка
  * [data-drone-station="<id>"]) — станция дрона, заданная страницей (навыки: центр орбит); событие 'dronelook'
  * и SceneApi.lookAt / lookAway — дрон «смотрит» на экранную точку (узел орбиты); SceneApi.droneScreen — проекция дрона.
- * v7 (концепт v3.1, R47/R50, О2/О3/О5; всё необязательно, version по-прежнему 4) — ОКНО «ВИД А»:
- *   - Окно: ctx.layout.view или элемент [data-scene-view] (sticky-окно в рамке). Есть окно — сцена рисует ТОЛЬКО в нём:
- *     холст кладётся внутрь элемента (position: absolute; inset 0; 100 %), буфер = getBoundingClientRect окна × DPR
- *     (ПК ≤ 1,5, телефон ≤ 1,25), viewport/scissor — ровно окно; canvasHost и layer не используются. Элемент окна
- *     должен быть position: relative/sticky (static сцена сама сделает relative) и не содержать текста под холстом;
- *     постер окна (без JS/WebGL) — под холстом, гасить по report.firstFrame() (класс scene-ready на <html>) или по
- *     view.dataset.sceneState = 'live' (ставит сцена; 'loading' до первого кадра, 'off' после отказа).
- *     Нет окна — прежнее поведение (полноэкранное небо, хореография, витрина) для обратной совместимости.
- *   - Высота камеры: ctx.flight.progress() (0…1, доли концепта §7 — как у подписи высоты страницы); нет — по блокам:
- *     ctx.layout.blocks → ctx.layout.sheets → [data-scene-block="who|…|footer"] → [data-sheet-block="hero|…|contacts"]
- *     → ctx.layout.sections (hero/skills → who, contacts → footer) → доли концепта от полной прокрутки.
- *     Ключи: 1,6 → 40 → 280 → 750 → 1500 → 2000 м на границах блоков, easeInOutCubic + пружина ω 8, ζ 1.
- *   - Холст — в ctx.canvasHost, если он внутри окна (иначе в самом окне); выноски — в ctx.layer, если он внутри окна.
- *   - Палитра неба/земли: <html data-sky="day|twilight-am|twilight-pm|night"> (концепт v3 §5.1) или классы theme-day |
- *     theme-twilight | theme-night (вёрстка v3.1; twilight до полудня — утро), sky-<режим>, is-<режим>; нет — по часам. Смена атрибута — плавный переход
- *     за <html data-sky-transition="20"> секунд (по умолчанию 1,2 с — ручной ☀/◐/☾).
- *   - Проект в окне: SceneApi.showProject(slug | null), событие 'projectselect', ctx.projects.selected() или атрибут
- *     окна data-scene-project / data-project;
- *     по умолчанию — первый проект (ctx.showcase.items, иначе data.showcase). Модель — в центре окна, дрон — в углу.
- *     На телефоне/планшете (профиль lite) моделей нет: сразу report.exhibit(slug, 'failed') — страница ставит постер
- *     в область report.modelRect(slug, rect) (px окна браузера; null — блок проектов ушёл).
- *   - Выноски сцены (чертёжные, OpenGost Type A 13 px) — SVG [data-scene-leaders] внутри окна; тексты — ключи
- *     ctx.t('scene.leader.pad' | 'scene.leader.cloudBase' | 'scene.leader.cloudTop'), без ключей — встроенные ru/en.
- *   - Нет: разлёта, подписей частей, HUD-уголков, автокрупного плана; ctx.callouts → режим 'hidden'. closeUp() — мягкий
- *     крупный план дрона в окне по кнопке, снимается release() или любой прокруткой > 8 px (прокрутку сцена не держит).
- *     reduced motion (и «анимация выключена») — 5 статичных кадров по блокам, смена — затухание 200 мс; enableMotion()
- *     включает полёт без перезапуска.
  *
  * Сцена экспортирует из src/scene/index.ts функцию `mount(ctx: SceneContext): SceneApi | Promise<SceneApi>`.
  * Пока файла нет, main.ts её не загружает (import.meta.glob пуст) — страница работает без сцены:
@@ -58,9 +31,6 @@
  *  - только transform/opacity у DOM-элементов, которые сцена двигает (бирки выносок, линии).
  */
 import type { Lang, PreloaderEvent, SectionId } from '../content/schema.ts';
-
-/** v7: блоки страницы для высоты камеры окна «Вид А» (концепт v3.1, §8). */
-export type SceneBlockId = 'who' | 'education' | 'experience' | 'projects' | 'footer';
 import type { SiteData } from './site-data.ts';
 
 export type { SiteData };
@@ -181,8 +151,6 @@ export interface SceneEvents {
    * и камеру подвеса к точке. null — ушли: плавно обратно. В reduced motion и на «Паузе анимации» не действует.
    */
   dronelook: { x: number; y: number } | null;
-  /** v7: выбранная строка перечня проектов — её модель в окне «Вид А»; null — без модели (то же, что SceneApi.showProject). */
-  projectselect: { slug: string | null };
 }
 
 export interface SceneContext {
@@ -226,18 +194,7 @@ export interface SceneContext {
      * Нет поля — сцена ищет document.querySelectorAll('[data-drone-station]') (значение атрибута — id секции).
      */
     droneStations?: Partial<Record<SectionId, HTMLElement>>;
-    /** v7: окно «Вид А» (иначе [data-scene-view]). Есть — сцена рисует только в нём. */
-    view?: HTMLElement | null;
-    /** v7: блоки для высоты камеры (иначе sheets, [data-scene-block], [data-sheet-block]). */
-    blocks?: Partial<Record<SceneBlockId, HTMLElement>>;
-    /** v7: листы вёрстки v3.1 (hero = «Кто», contacts = подвал) — то же, что blocks, именами страницы. */
-    sheets?: Partial<Record<'hero' | 'education' | 'experience' | 'projects' | 'contacts', HTMLElement>>;
   };
-
-  /** v7: прогресс полёта страницы 0…1 по долям концепта (src/shared/flight.ts) — сцена берёт высоту из него, если есть. */
-  flight?: { progress(): number };
-  /** v7: выбранная строка перечня проектов (её модель — в окне «Вид А»). */
-  projects?: { selected(): string | null; active?(): boolean };
 
   /** Витрина проектов главной (v3, R29) — в порядке на странице */
   showcase?: { items: ShowcaseItem[] };
@@ -343,8 +300,6 @@ export interface SceneApi {
    * нет в кадре (не загружен, телепорт, статичный режим). Для подстройки центра орбит навыков (±20 px).
    */
   droneScreen?(): { x: number; y: number; span: number } | null;
-  /** v7: показать в окне «Вид А» модель проекта (строка перечня); null — без модели. */
-  showProject?(slug: string | null): void;
 }
 
 export interface SceneModule {

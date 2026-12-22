@@ -26,7 +26,7 @@ export interface MediaOptions {
 
 const RENDER_WIDTH = 1200;
 
-export async function still(o: MediaOptions, slug: string, kind: 'hero' | 'exploded' | 'action', f: ProjectFile): Promise<ImageRef | undefined> {
+async function still(o: MediaOptions, slug: string, kind: 'hero' | 'exploded' | 'action', f: ProjectFile): Promise<ImageRef | undefined> {
   const src = join(o.root, f.file);
   if (!existsSync(src)) return undefined;
   if (!o.outDir) {
@@ -99,12 +99,13 @@ export async function projectMedia(content: Content, o: MediaOptions): Promise<R
     if (!p.media || !p.featured) continue; // витрина — только главные проекты
     const where = `content/projects/${p.slug}/project.json: поле model.src`;
     const m = model(o, p.media.model);
-    // v3.1 (R50): в окне «Вид А» — модель или один статичный рендер общего вида (640/960); разнесённого вида
-    // и кадров «действия» больше нет — их не собираем
+    const hero = await still(o, p.slug, 'hero', p.media.renders.hero);
+    const exploded = await still(o, p.slug, 'exploded', p.media.renders.exploded);
+    const action = await still(o, p.slug, 'action', p.media.renders.action);
     const ribbon = await ribbonCover(o, p.slug, p.media.renders.hero);
-    if (!m) warn(`! ${where} — нет файла ${p.media.model.file}; окно «Вид А» покажет ${ribbon ? 'статичный рендер' : 'обложку с названием'} (положите модель и пересоберите)`);
-    else if (!ribbon) warn(`! content/projects/${p.slug}/project.json: поле model.renders.hero — нет файла ${p.media.renders.hero.file}; без WebGL будет обложка с названием`);
-    out[p.slug] = { model: m, temporary: p.media.temporary, ribbon };
+    if (!m) warn(`! ${where} — нет файла ${p.media.model.file}; витрина покажет ${hero ? 'запасной кадр' : 'нейтральную заглушку'} (положите модель и пересоберите)`);
+    else if (!hero) warn(`! content/projects/${p.slug}/project.json: поле model.renders.hero — нет файла ${p.media.renders.hero.file}; без WebGL будет нейтральная заглушка`);
+    out[p.slug] = { model: m, temporary: p.media.temporary, hero, exploded, action, ribbon };
   }
   return out;
 }

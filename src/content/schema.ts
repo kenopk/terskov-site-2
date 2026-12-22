@@ -200,19 +200,9 @@ const backgroundSchema = z.discriminatedUnion('mode', [
   }),
 ], { error: 'mode: допустимые значения: procedural | image' });
 
-/** Основная надпись Блока 1 (ТЗ v3, п. 9): ФИО полностью, дата рождения, уровень образования. */
-const personSchema = z.strictObject({
-  surname: localized,
-  givenNames: localized,
-  /** ISO-дата, выводится как ДД.ММ.ГГГГ */
-  birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  education: localized,
-});
-
 export const siteSchema = z.strictObject({
   name: localized,
   role: localized,
-  person: personSchema.optional(),
   meta: z.strictObject({ home: pageMeta, projects: pageMeta, credits: pageMeta }),
   contacts: z.strictObject({
     email: z.strictObject({ value: z.email().nullable(), todo: z.string() }),
@@ -287,27 +277,3 @@ export type Site = z.infer<typeof siteSchema>;
 export type DroneConfig = z.infer<typeof droneConfigSchema>;
 export type Background = z.infer<typeof backgroundSchema>;
 export type Section = z.infer<typeof sectionSchema>;
-
-// ---------- certificates.json (документы об образовании, R51) ----------
-
-const isoDate = z.string().regex(/^\d{4}(-\d{2}-\d{2})?$/);
-export const certificateSchema = z.object({
-  slug: z.string().regex(/^[a-z0-9-]+$/),
-  kind: localized,
-  title: localized,
-  org: localized,
-  date: isoDate.nullable(),
-  hours: z.number().int().positive().nullable(),
-  pages: z.number().int().positive(),
-  group: z.string(),
-  order: z.number().int(),
-  qualification: localized.nullable().optional(),
-  period: z.object({ from: isoDate, to: isoDate }).nullable(),
-  note: z.string().nullable().optional(),
-  /** Служебная пометка для редактора («УТОЧНИТЬ…»): на сайт и в PDF не выводится */
-  todo: z.string().optional(),
-  appendixOf: z.string().optional(),
-  orientation: z.enum(['landscape', 'portrait']),
-});
-export type Certificate = z.infer<typeof certificateSchema>;
-export const certificatesSchema = z.array(certificateSchema);

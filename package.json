@@ -17,7 +17,6 @@
     "typecheck": "tsc",
     "check:content": "node scripts/check-content.ts",
     "images": "node scripts/images.ts",
-    "certs:trim": "node scripts/certs-trim.ts",
     "new-project": "node scripts/new-project.ts",
     "sync": "node scripts/sync.ts"
   },

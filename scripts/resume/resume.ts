@@ -1,30 +1,18 @@
 /**
- * PDF-резюме в стиле листа v3.1 (docs/tz-v3/concept-v3.1.md, design-tokens-v3.json): лист А4 с рамкой
- * (поле подшивки 20 мм слева, 5 мм с остальных сторон, ГОСТ 2.301/2.104), основная надпись внизу листа
- * (форма 1 на первом листе, форма 2а — на следующих), линии ГОСТ 2.303 (основная и тонкая), один акцент
- * «красный карандаш» — только «сейчас» и номер текущего листа. Без градиентов, теней, плашек и HUD-уголков.
+ * PDF-резюме в стиле сайта (R39): небо на рассвете (векторные градиенты, без фото), Commissioner с наклоном 12°,
+ * ультрамарин #0B1E6B, сигнальный оранжевый #FF4F00 (HUD-уголки, передние кромки), стеклянные плашки,
+ * портрет владельца (assets/images/owner/portrait.png, вырезан от фона), рендеры временных моделей проектов.
  *
- * Шрифты (концепт §3): OpenGost Type B — надписи, заголовки, таблицы; OpenGost Type A — подписи граф (label);
- * Commissioner Regular — абзацы длиннее двух строк. Все три — SIL OFL 1.1, встраиваются подмножеством
- * (pdfkit/fontkit: свои имена подмножеств, исходные файлы не меняются). Синтетического жирного и наклона нет.
- * Бумага в PDF белая (печать), линии и текст — `ink` дневной палитры.
- *
- * Тексты — только из content/ (site.json, projects/*, certificates.json) и подписей сайта (src/render/labels.ts).
- * Служебные поля certificates.json (note, todo) и номера документов в PDF не выводятся. Телефон не выводится.
- * Текст селектируемый, ссылки кликабельны. Фото владельца — assets/images/owner/portrait.png (вырезан от фона).
+ * Тексты — только из content/site.json и content/projects/<slug>/project.json (+ подписи контактов из них же).
+ * Телефон не выводится. Текст селектируемый, Commissioner встраивается подмножеством (кириллица), ссылки кликабельны.
  *
  * Использование из сборки:  await renderStyledResume({ root, lang, outFile, siteUrl })
  * Отдельно:                 node scripts/resume/build-resume.ts [outDir] [siteUrl]
  */
-import { createWriteStream, existsSync } from 'node:fs';
+import { createWriteStream, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
-import type { Certificate } from '../../src/content/schema.ts';
-import { ribbonOrder } from '../../src/content/projects.ts';
-import { LABELS } from '../../src/render/labels.ts';
-import { certGroup, certPeriod } from '../../src/render/pages.ts';
-import { readContent } from '../lib/content-fs.ts';
 
 type Lang = 'ru' | 'en';
 type L = { ru: string; en: string };
@@ -37,67 +25,85 @@ export interface ResumeOptions {
   siteUrl: string;
 }
 
-// ── токены листа (design-tokens-v3.json, палитра «день») ───────────────────────────
-const INK = '#1D2428';
-const INK2 = '#4E575C';
-const GRID = '#D8D2C2';
-const ACCENT = '#C23B17';
-const MM = 72 / 25.4;
+// ── токены (design-tokens.json v3 + сцена неба) ────────────────────────────────
+const INK = '#0B1E6B';
+const INK_SOFT = '#3A4A8C'; // вторичный текст: 7,9:1 к #F5F8FF
+const SIGNAL = '#FF4F00';
+const PLATE = '#F5F8FF';
+const TINT = '#E9F0FF';
+const SLANT = Math.tan((12 * Math.PI) / 180);
 const PAGE = { w: 595.28, h: 841.89 };
-/** Рамка: поле подшивки 20 мм, остальные поля 5 мм */
-const FR = { x0: 20 * MM, y0: 5 * MM, x1: PAGE.w - 5 * MM, y1: PAGE.h - 5 * MM };
-const LINE_MAIN = 1.1; // S
-const LINE_THIN = 0.45; // ≈ S/2…S/3
-const PAD = 14; // от рамки до текста
-const X0 = FR.x0 + PAD;
-const X1 = FR.x1 - PAD;
-const W = X1 - X0;
-/** Высота основной надписи: форма 1 (лист 1) и форма 2а (последующие) — по ширине рамки 185 мм */
-const STAMP1_H = 25 * MM;
-const STAMP2_H = 12 * MM;
+const M = 40; // поля
+
+const FEATURED = ['flight-controller', 'esp32-drivers', 'fingerprint-login', 'ter-1', 'card-access', 'bsync-firmware', 'qt-circuit-simulator'];
 
 const UI = {
-  sheets: { ru: 'Листов', en: 'Sheets' },
-  resume: { ru: 'Резюме', en: 'CV' },
-  site: { ru: 'Сайт', en: 'Website' },
-  email: { ru: 'Почта', en: 'Email' },
-} satisfies Record<string, L>;
+  temporary: { ru: 'Модель временная', en: 'Temporary model' },
+};
 
 function fontsFor(root: string) {
-  const gost = (t: 'A' | 'B') => join(root, `assets/fonts/OpenGostType${t}-Regular.ttf`);
-  const fonts = {
-    B: gost('B'),
-    A: gost('A'),
-    C: join(root, 'node_modules/@expo-google-fonts/commissioner/400Regular/Commissioner_400Regular.ttf'),
-  };
-  for (const p of Object.values(fonts)) if (!existsSync(p)) throw new Error(`PDF-резюме: нет шрифта ${p}`);
+  const pkg = join(root, 'node_modules/@expo-google-fonts/commissioner');
+  const f = (w: string) => join(pkg, `${w}/Commissioner_${w}.ttf`);
+  const fonts = { light: f('300Light'), regular: f('400Regular'), medium: f('500Medium'), semibold: f('600SemiBold') };
+  for (const p of Object.values(fonts)) if (!existsSync(p)) throw new Error(`PDF-резюме: нет шрифта ${p} (npm i -D @expo-google-fonts/commissioner)`);
   return fonts;
 }
 
-async function portraitPng(file: string): Promise<Buffer | null> {
+function readJson<T>(p: string): T {
+  return JSON.parse(readFileSync(p, 'utf8')) as T;
+}
+
+interface Section {
+  id: string;
+  title: L;
+  body: L[];
+  org?: L;
+  groups?: { label: L; value: L }[];
+  entries?: { title: L; period: L | null; items: L[] }[];
+}
+interface Site {
+  name: L;
+  role: L;
+  contacts: { email: { value: string }; telegram: { value: string } };
+  links: { github: string; gitflic: string };
+  sections: Section[];
+  ui: Record<string, L>;
+}
+interface Project {
+  slug: string;
+  shortTitle?: L;
+  title: L;
+  summary: L;
+  status: string;
+  links: { label: L; url: string; kind: string }[];
+}
+
+async function thumb(file: string, width: number, palette = true): Promise<Buffer | null> {
   if (!existsSync(file)) return null;
-  return sharp(file).trim({ threshold: 1 }).resize({ width: 520, withoutEnlargement: true }).png({ compressionLevel: 9 }).toBuffer();
+  // palette: 8-битная палитра с альфой (≈ в 3–4 раза легче); портрет — полноцветный
+  return sharp(file).trim({ threshold: 1 }).resize({ width, withoutEnlargement: true }).png({ compressionLevel: 9, palette, quality: 92, effort: 10 }).toBuffer();
 }
 
 export async function renderStyledResume(opts: ResumeOptions): Promise<void> {
   const { root, lang, outFile, siteUrl } = opts;
   const t = (x: L | null | undefined) => (x ? x[lang] : '');
-  const lbl = (k: keyof typeof LABELS) => LABELS[k][lang];
-  const content = readContent(root);
-  const { site } = content;
+  const site = readJson<Site>(join(root, 'content/site.json'));
   const sec = (id: string) => {
     const s = site.sections.find((x) => x.id === id);
     if (!s) throw new Error(`PDF-резюме: в content/site.json нет секции ${id}`);
     return s;
   };
-  const person = site.person;
-  if (!person) throw new Error('PDF-резюме: в content/site.json нет person');
-  const fullName = `${person.surname[lang]} ${person.givenNames[lang]}`;
-  const [by, bm, bd] = person.birthDate.split('-');
-  const birth = `${bd}.${bm}.${by}`;
+  const projDir = join(root, 'content/projects');
+  const projects: Project[] = FEATURED.filter((s) => readdirSync(projDir).includes(s)).map((slug) => ({
+    slug,
+    ...readJson<Omit<Project, 'slug'>>(join(projDir, slug, 'project.json')),
+  }));
   const fonts = fontsFor(root);
-  const portrait = await portraitPng(join(root, 'assets/images/owner/portrait.png'));
+  const portrait = await thumb(join(root, 'assets/images/owner/portrait.png'), 560, false);
+  const thumbs = new Map<string, Buffer | null>();
+  for (const p of projects) thumbs.set(p.slug, await thumb(join(root, `assets/models/projects/${p.slug}/render-hero.png`), 400));
 
+  const name = t(site.name);
   const doc = new PDFDocument({
     size: 'A4',
     margin: 0,
@@ -105,11 +111,12 @@ export async function renderStyledResume(opts: ResumeOptions): Promise<void> {
     lang,
     displayTitle: true,
     pdfVersion: '1.7',
-    info: { Title: `${fullName} — ${t(site.role)}`, Author: fullName, Subject: t(site.role), Keywords: 'embedded, ESP32, STM32, PCB' },
+    info: { Title: `${name} — ${t(site.role)}`, Author: name, Subject: t(site.role), Keywords: 'embedded, ESP32, STM32, PCB' },
   });
-  doc.registerFont('B', fonts.B);
-  doc.registerFont('A', fonts.A);
-  doc.registerFont('C', fonts.C);
+  doc.registerFont('L', fonts.light);
+  doc.registerFont('R', fonts.regular);
+  doc.registerFont('M', fonts.medium);
+  doc.registerFont('S', fonts.semibold);
   const done = new Promise<void>((resolve, reject) => {
     const stream = createWriteStream(outFile);
     stream.on('finish', resolve);
@@ -118,314 +125,342 @@ export async function renderStyledResume(opts: ResumeOptions): Promise<void> {
   });
 
   // ── примитивы ────────────────────────────────────────────────────────────────
-  const hline = (x0: number, x1: number, y: number, w = LINE_THIN, color = INK) =>
-    doc.save().lineWidth(w).strokeColor(color).moveTo(x0, y).lineTo(x1, y).stroke().restore();
-  const vline = (x: number, y0: number, y1: number, w = LINE_THIN, color = INK) =>
-    doc.save().lineWidth(w).strokeColor(color).moveTo(x, y0).lineTo(x, y1).stroke().restore();
-  const box = (x: number, y: number, w: number, h: number, lw = LINE_THIN) => doc.save().lineWidth(lw).strokeColor(INK).rect(x, y, w, h).stroke().restore();
-  /** Текст по ширине; возвращает высоту. */
-  const text = (s: string, x: number, y: number, o: { font?: string; size?: number; color?: string; width?: number; lineGap?: number; align?: 'left' | 'right' | 'center'; link?: string } = {}) => {
-    doc.font(o.font ?? 'B').fontSize(o.size ?? 10).fillColor(o.color ?? INK);
-    const opt = { width: o.width, lineGap: o.lineGap ?? 1, align: o.align, link: o.link, lineBreak: o.width !== undefined };
-    doc.text(s, x, y, opt);
-    return o.width !== undefined ? doc.heightOfString(s, opt) : doc.currentLineHeight(true);
+  /** Перенос строк по ширине (жадно, по словам) текущим шрифтом. */
+  const wrap = (str: string, width?: number) => {
+    if (!width) return [str];
+    const lines: string[] = [];
+    let cur = '';
+    for (const w of str.split(' ')) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (cur && doc.widthOfString(next) > width) { lines.push(cur); cur = w; } else cur = next;
+    }
+    if (cur) lines.push(cur);
+    return lines;
   };
-  const height = (s: string, width: number, font: string, size: number, lineGap = 1) => doc.font(font).fontSize(size).heightOfString(s, { width, lineGap });
-  /** Ссылка: текст + тонкое подчёркивание акцентом. */
-  const link = (s: string, x: number, y: number, url: string, o: { font?: string; size?: number } = {}) => {
-    const size = o.size ?? 9.5;
-    doc.font(o.font ?? 'B').fontSize(size).fillColor(INK);
+  /** Текст с наклоном 12° (как font-style: oblique 12deg на сайте): каждая строка со своим сдвигом. y — верх. */
+  const oblique = (s: string, x: number, y: number, o: { font: string; size: number; color?: string; width?: number; link?: string; lineGap?: number }) => {
+    doc.font(o.font).fontSize(o.size);
+    const lh = doc.currentLineHeight(true) + (o.lineGap ?? 0);
+    const lines = wrap(s, o.width);
+    lines.forEach((line, i) => {
+      const top = y + i * lh;
+      const baseline = top + o.size * 0.8;
+      doc.save();
+      doc.transform(1, 0, -SLANT, 1, SLANT * baseline, 0);
+      doc.fillColor(o.color ?? INK).text(line, x, top, { lineBreak: false, link: o.link });
+      doc.restore();
+    });
+    return lines.length * lh;
+  };
+  const para = (s: string, x: number, y: number, width: number, o: { font?: string; size?: number; color?: string; lineGap?: number } = {}) => {
+    doc.font(o.font ?? 'R').fontSize(o.size ?? 9).fillColor(o.color ?? INK);
+    doc.text(s, x, y, { width, lineGap: o.lineGap ?? 2.2 });
+    return doc.heightOfString(s, { width, lineGap: o.lineGap ?? 2.2 });
+  };
+  /** Оранжевые HUD-уголки вокруг прямоугольника (R34). */
+  const hud = (x: number, y: number, w: number, h: number, len = 12, lw = 1.4) => {
+    doc.save().lineWidth(lw).strokeColor(SIGNAL).lineCap('butt');
+    doc.moveTo(x, y + len).lineTo(x, y).lineTo(x + len, y).stroke();
+    doc.moveTo(x + w - len, y).lineTo(x + w, y).lineTo(x + w, y + len).stroke();
+    doc.moveTo(x, y + h - len).lineTo(x, y + h).lineTo(x + len, y + h).stroke();
+    doc.moveTo(x + w - len, y + h).lineTo(x + w, y + h).lineTo(x + w, y + h - len).stroke();
+    doc.restore();
+  };
+  /** Передняя кромка плашки: оранжевая полоса со скосом 12°. */
+  const edge = (x: number, y: number, h: number, w = 2.2) => {
+    doc.save().fillColor(SIGNAL);
+    doc.polygon([x + SLANT * h, y], [x + SLANT * h + w, y], [x + w, y + h], [x, y + h]).fill();
+    doc.restore();
+  };
+  /** Мягкое облако: радиальный градиент белого с прозрачным краем, растянутый в эллипс. */
+  const cloud = (cx: number, cy: number, rx: number, ry: number, a: number) => {
+    doc.save();
+    doc.translate(cx, cy).scale(1, ry / rx);
+    const g = doc.radialGradient(0, 0, 0, 0, 0, rx);
+    g.stop(0, '#FFFFFF', a).stop(0.55, '#F7F4FF', a * 0.55).stop(1, '#F7F4FF', 0);
+    doc.circle(0, 0, rx).fill(g);
+    doc.restore();
+  };
+  const glow = (cx: number, cy: number, r: number, color: string, a: number) => {
+    const g = doc.radialGradient(cx, cy, 0, cx, cy, r);
+    g.stop(0, color, a).stop(0.45, color, a * 0.45).stop(1, color, 0);
+    doc.circle(cx, cy, r).fill(g);
+  };
+  /** Небо на рассвете (как сцена сайта): солнце низко слева, синева справа-сверху, море облаков внизу. */
+  const sky = (x: number, y: number, w: number, h: number, mode: 'dawn' | 'sunset') => {
+    doc.save();
+    doc.rect(x, y, w, h).clip();
+    if (mode === 'dawn') {
+      const g = doc.linearGradient(x, y + h, x + w, y);
+      g.stop(0, '#FFC9A3').stop(0.28, '#E7C3E1').stop(0.55, '#9DB6F0').stop(1, '#4F82E6');
+      doc.rect(x, y, w, h).fill(g);
+      const v = doc.linearGradient(x, y, x, y + h);
+      v.stop(0, '#3E6FD8', 0.35).stop(0.5, '#3E6FD8', 0).stop(1, '#FFFFFF', 0);
+      doc.rect(x, y, w, h).fill(v);
+      glow(x + w * 0.12, y + h * 0.62, h * 0.95, '#FFE6CC', 0.9);
+      glow(x + w * 0.12, y + h * 0.62, h * 0.28, '#FFF6EA', 0.9);
+      // редкие звёзды вверху справа
+      const stars: Array<[number, number, number]> = [[0.62, 0.07, 0.7], [0.71, 0.15, 0.5], [0.83, 0.05, 0.6], [0.9, 0.19, 0.45], [0.77, 0.27, 0.35], [0.96, 0.1, 0.55]];
+      for (const [sx, sy, a] of stars) doc.save().fillColor('#FFFFFF').fillOpacity(a).circle(x + w * sx, y + h * sy, 0.7).fill().restore();
+      // море облаков
+      const clouds: Array<[number, number, number, number, number]> = [
+        [0.05, 0.98, 120, 26, 0.75], [0.28, 1.0, 150, 30, 0.7], [0.55, 0.97, 140, 24, 0.6], [0.8, 0.99, 170, 30, 0.65], [1.0, 0.95, 110, 22, 0.55],
+        [0.18, 0.9, 90, 12, 0.45], [0.45, 0.88, 110, 13, 0.4], [0.7, 0.86, 100, 11, 0.35], [0.92, 0.84, 80, 9, 0.3],
+      ];
+      for (const [cx, cy, rx, ry, a] of clouds) cloud(x + w * cx, y + h * cy, rx, ry, a);
+      // море облаков растворяется в листе
+      const fadeH = Math.min(34, h * 0.4);
+      const f = doc.linearGradient(x, y + h - fadeH, x, y + h);
+      f.stop(0, '#FFFFFF', 0).stop(1, '#FFFFFF', 1);
+      doc.rect(x, y + h - fadeH, w, fadeH).fill(f);
+    } else {
+      const g = doc.linearGradient(x, y, x, y + h);
+      g.stop(0, '#0B1E6B').stop(0.55, '#24378F').stop(1, '#5B4BA8');
+      doc.rect(x, y, w, h).fill(g);
+      glow(x + w * 0.9, y + h * 1.05, h * 1.1, '#FF8A4C', 0.85);
+      glow(x + w * 0.9, y + h * 1.05, h * 0.32, '#FFD7AE', 0.9);
+      const stars: Array<[number, number, number]> = [[0.08, 0.12, 0.7], [0.2, 0.3, 0.4], [0.37, 0.09, 0.55], [0.52, 0.22, 0.35], [0.63, 0.06, 0.5], [0.74, 0.18, 0.4]];
+      for (const [sx, sy, a] of stars) doc.save().fillColor('#FFFFFF').fillOpacity(a).circle(x + w * sx, y + h * sy, 0.7).fill().restore();
+      const clouds: Array<[number, number, number, number, number]> = [[0.1, 1.0, 140, 18, 0.35], [0.4, 1.02, 160, 20, 0.3], [0.68, 0.99, 130, 16, 0.35]];
+      for (const [cx, cy, rx, ry, a] of clouds) cloud(x + w * cx, y + h * cy, rx, ry, a);
+    }
+    doc.restore();
+  };
+  const plate = (x: number, y: number, w: number, h: number, a: number) => {
+    // плашка со скосом 12° по правому краю (как на сайте) + оранжевая передняя кромка
+    doc.save().fillColor(PLATE).fillOpacity(a);
+    doc.polygon([x, y], [x + w + SLANT * h, y], [x + w, y + h], [x, y + h]).fill();
+    doc.restore();
+    edge(x + w - 1, y, h);
+  };
+  /** Стрелка «наружу» (в Commissioner нет ↗): рисуем вектором. */
+  const arrowOut = (x: number, y: number, size: number, color = SIGNAL, lw = 0.9) => {
+    doc.save().lineWidth(lw).strokeColor(color).lineCap('round').lineJoin('round');
+    doc.moveTo(x, y + size).lineTo(x + size, y).stroke();
+    doc.moveTo(x + size * 0.35, y).lineTo(x + size, y).lineTo(x + size, y + size * 0.65).stroke();
+    doc.restore();
+  };
+  const link = (s: string, x: number, y: number, url: string, o: { font?: string; size?: number; color?: string; underline?: string } = {}) => {
+    const size = o.size ?? 9;
+    doc.font(o.font ?? 'M').fontSize(size).fillColor(o.color ?? INK);
     const w = doc.widthOfString(s);
     doc.text(s, x, y, { lineBreak: false, link: url });
-    hline(x, x + w, y + size * 1.02, 0.5, ACCENT);
+    doc.save().lineWidth(0.8).strokeColor(o.underline ?? SIGNAL).moveTo(x, y + size * 1.08).lineTo(x + w, y + size * 1.08).stroke().restore();
     return w;
   };
 
-  const tg = site.contacts.telegram.value;
   const contacts = [
-    { label: t(UI.email), value: site.contacts.email.value, url: `mailto:${site.contacts.email.value}` },
-    ...(tg ? [{ label: 'Telegram', value: '@' + tg.replace(/^https:\/\/t\.me\//, ''), url: tg }] : []),
+    { label: lang === 'ru' ? 'E-mail' : 'Email', value: site.contacts.email.value, url: `mailto:${site.contacts.email.value}` },
+    { label: 'Telegram', value: '@' + site.contacts.telegram.value.replace(/^https:\/\/t\.me\//, ''), url: site.contacts.telegram.value },
     { label: 'GitHub', value: site.links.github.replace(/^https:\/\//, ''), url: site.links.github },
     { label: 'GitFlic', value: site.links.gitflic.replace(/^https:\/\//, ''), url: site.links.gitflic },
   ];
   const siteHome = `${siteUrl}${lang}/`;
   const siteLabel = siteUrl.replace(/^https:\/\//, '').replace(/\/$/, '');
 
-  // ── лист: рамка, шапка, основная надпись ─────────────────────────────────────
-  const TOTAL = 2;
-  let sheet = 0;
-  let y = 0;
-  let bottom = 0;
+  // ════════════════════════ СТРАНИЦА 1 ════════════════════════
+  const HEAD = 330;
+  sky(0, 0, PAGE.w, HEAD, 'dawn');
 
-  /** Основная надпись, форма 1: ФИО, роль, дата рождения, образование, лист/листов, масштаб. */
-  const stamp1 = () => {
-    const x0 = FR.x0;
-    const x1 = FR.x1;
-    const y0 = FR.y1 - STAMP1_H;
-    const colR = x1 - 70 * MM; // правая часть 70 мм — графы
-    doc.save().lineWidth(LINE_MAIN).strokeColor(INK).moveTo(x0, y0).lineTo(x1, y0).stroke().moveTo(colR, y0).lineTo(colR, FR.y1).stroke().restore();
-    // слева: ФИО крупно, роль
-    text(fullName, x0 + 10, y0 + 12, { font: 'B', size: 24, width: colR - x0 - 20, lineGap: 0 });
-    text(t(site.role), x0 + 10, y0 + 46, { font: 'B', size: 11, color: INK2, width: colR - x0 - 20 });
-    // справа: 3 строки граф
-    const rh = STAMP1_H / 3;
-    for (let i = 1; i < 3; i++) hline(colR, x1, y0 + rh * i, i === 2 ? LINE_MAIN : LINE_THIN);
-    const cw = (x1 - colR) / 3;
-    const cell = (label: string, value: string, cx: number, cy: number, w: number, accent = false) => {
-      text(label, cx + 4, cy + 2.5, { font: 'A', size: 6.5, color: INK2, width: w - 8 });
-      text(value, cx + 4, cy + 11, { font: 'B', size: 9.5, color: accent ? ACCENT : INK, width: w - 8 });
-    };
-    vline(colR + (x1 - colR) * 0.42, y0, y0 + rh * 2);
-    cell(lbl('stamp.birth'), birth, colR, y0, (x1 - colR) * 0.42);
-    cell(lbl('stamp.education'), t(person.education), colR + (x1 - colR) * 0.42, y0, (x1 - colR) * 0.58);
-    cell(lbl('spec.colDoc'), t(UI.resume), colR, y0 + rh, (x1 - colR) * 0.42);
-    cell(lbl('stamp.scale'), '1:1', colR + (x1 - colR) * 0.42, y0 + rh, (x1 - colR) * 0.58);
-    vline(colR + cw, y0 + rh * 2, FR.y1);
-    vline(colR + cw * 2, y0 + rh * 2, FR.y1);
-    cell(lbl('sheet.label'), String(sheet), colR, y0 + rh * 2, cw, true);
-    cell(t(UI.sheets), String(TOTAL), colR + cw, y0 + rh * 2, cw);
-    cell(t(UI.site), siteLabel.split('/')[0] ?? siteLabel, colR + cw * 2, y0 + rh * 2, cw);
-    return y0;
-  };
-  /** Основная надпись, форма 2а: ФИО и номер листа. */
-  const stamp2 = () => {
-    const y0 = FR.y1 - STAMP2_H;
-    const cr = FR.x1 - 15 * MM;
-    doc.save().lineWidth(LINE_MAIN).strokeColor(INK).moveTo(FR.x0, y0).lineTo(FR.x1, y0).stroke().moveTo(cr, y0).lineTo(cr, FR.y1).stroke().restore();
-    text(`${fullName} · ${t(site.role)}`, FR.x0 + 10, y0 + 11, { font: 'B', size: 11, width: cr - FR.x0 - 20 });
-    text(lbl('sheet.label'), cr + 4, y0 + 3, { font: 'A', size: 6.5, color: INK2 });
-    text(String(sheet), cr + 4, y0 + 13, { font: 'B', size: 12, color: ACCENT });
-    return y0;
-  };
-  const newSheet = () => {
-    if (sheet > 0) doc.addPage({ size: 'A4', margin: 0 });
-    sheet++;
-    doc.save().lineWidth(LINE_MAIN).strokeColor(INK).rect(FR.x0, FR.y0, FR.x1 - FR.x0, FR.y1 - FR.y0).stroke().restore();
-    // поле подшивки: номер листа и «Лист N»
-    text(`${lbl('sheet.label')} ${sheet}`, 6, FR.y0 + 8, { font: 'A', size: 7, color: INK2, width: FR.x0 - 12 });
-    bottom = (sheet === 1 ? stamp1() : stamp2()) - 10;
-    y = FR.y0 + PAD;
-  };
-  const need = (h: number) => {
-    if (y + h > bottom) {
-      if (sheet >= TOTAL) throw new Error(`PDF-резюме (${lang}): не помещается на ${TOTAL} листа (y=${Math.round(y)}, нужно ${Math.round(h)})`);
-      newSheet();
-    }
-  };
-  /** Заголовок этажа: квадрат с номером листа сайта + название (h2) */
-  const h2 = (n: number, title: string) => {
-    need(60);
-    const s = 18;
-    box(X0, y + 2, s, s, LINE_MAIN);
-    text(String(n), X0, y + 6.5, { font: 'B', size: 11, width: s, align: 'center' });
-    text(title, X0 + s + 10, y, { font: 'B', size: 22, lineGap: 0 });
-    y += 32;
-    hline(X0, X1, y - 4, LINE_THIN, GRID);
-    y += 6;
-  };
-  const h3 = (title: string, sub = '') => {
-    need(40);
-    doc.font('B').fontSize(13);
-    const w = doc.widthOfString(title);
-    text(title, X0, y, { font: 'B', size: 13 });
-    if (sub) text(sub, X0 + w + 6, y + 3.5, { font: 'A', size: 8, color: INK2 });
-    y += 19;
-  };
-
-  // ════════════════════════ ЛИСТ 1 ════════════════════════
-  newSheet();
-  // шапка-визитка: имя слева, сайт справа, нижняя граница — основная линия
-  text(fullName, X0, y, { font: 'B', size: 12 });
-  doc.font('B').fontSize(9.5);
-  const slw = doc.widthOfString(siteLabel);
-  link(siteLabel, X1 - slw, y + 2, siteHome);
-  y += 18;
-  hline(FR.x0, FR.x1, y, LINE_MAIN);
-  y += 16;
-
-  // Лист 1 «Кто»: фото справа в рамке, слева — о себе и технические требования
-  const ph = { w: 118, h: 150 };
-  const phX = X1 - ph.w;
-  const phY = y + 4;
+  // Портрет в HUD-рамке справа
+  const fr = { x: 392, y: 34, w: 163, h: 206 };
   if (portrait) {
+    doc.save();
+    doc.rect(fr.x, fr.y, fr.w, fr.h).clip();
+    const ih = fr.h - 6;
     const meta = await sharp(portrait).metadata();
-    const ih = ph.h - 8;
-    const iw = Math.min(ph.w - 8, (ih * (meta.width ?? 1)) / (meta.height ?? 1));
-    doc.save().rect(phX, phY, ph.w, ph.h).clip();
-    doc.image(portrait, phX + (ph.w - iw) / 2, phY + ph.h - ih, { width: iw, height: ih });
+    const iw = (ih * (meta.width ?? 1)) / (meta.height ?? 1);
+    doc.image(portrait, fr.x + (fr.w - iw) / 2, fr.y + fr.h - ih, { width: iw, height: ih });
     doc.restore();
   }
-  box(phX, phY, ph.w, ph.h, LINE_MAIN);
-  const colW = phX - 18 - X0;
-  h2(1, lbl('sheet.who'));
-  const about = sec('hero').body.map((b) => t(b)).join(' ');
-  y += text(about, X0, y, { font: 'C', size: 9.5, width: colW, lineGap: 2.6 }) + 14;
+  hud(fr.x - 6, fr.y - 6, fr.w + 12, fr.h + 12, 14, 1.6);
 
-  h3(lbl('techreq.title'), lbl('techreq.sub'));
-  const groups = sec('skills').groups ?? [];
-  groups.forEach((g, i) => {
-    const wNow = y > phY + ph.h + 6 ? W : colW;
-    const s = `${t(g.label)}: ${t(g.value)}.`;
-    const h = height(s, wNow - 18, 'B', 9.8, 1.6);
-    need(h + 4);
-    text(`${i + 1}.`, X0, y, { font: 'B', size: 9.8, color: INK2 });
-    y += text(s, X0 + 18, y, { font: 'B', size: 9.8, width: wNow - 18, lineGap: 1.6 }) + 4;
+  // Имя, роль
+  const [first, ...rest] = name.split(' ');
+  oblique(first ?? name, M - 2, 44, { font: 'L', size: 54 });
+  oblique(rest.join(' '), M + 8, 104, { font: 'L', size: 54 });
+  oblique(t(site.role), M, 176, { font: 'R', size: 12, width: 350 });
+
+  // Лид на стеклянной плашке
+  const lead = t(sec('hero').body[0]);
+  const leadH = doc.font('R').fontSize(9.6).heightOfString(lead, { width: 292, lineGap: 2.4 });
+  plate(0, 206, M + 300, leadH + 22, 0.62);
+  para(lead, M, 217, 292, { size: 9.6, lineGap: 2.4 });
+
+  // Контакты — строка на стеклянной полосе внизу шапки: подпись над значением, равные промежутки
+  const cy = 262;
+  doc.save().fillColor(PLATE).fillOpacity(0.72).rect(0, cy - 8, PAGE.w, 38).fill().restore();
+  const row = [...contacts.map((c) => ({ ...c, label: c.label as string | null })), { label: null, value: siteLabel, url: siteHome }];
+  doc.font('M').fontSize(8.4);
+  const widths = row.map((c) => doc.widthOfString(c.value));
+  const gap = (PAGE.w - 2 * M - widths.reduce((a2, b2) => a2 + b2, 0)) / (row.length - 1);
+  let cx = M;
+  row.forEach((c, i) => {
+    if (c.label) doc.font('R').fontSize(6.8).fillColor(INK_SOFT).text(c.label, cx, cy, { lineBreak: false });
+    link(c.value, cx, cy + 10, c.url, { size: 8.4 });
+    cx += (widths[i] ?? 0) + gap;
   });
-  y = Math.max(y, phY + ph.h) + 18;
 
-  // Лист 2 «Образование»: колледж + краткий перечень документов
-  const edu = sec('education');
-  h2(2, t(edu.title));
-  const college = edu.entries?.[0];
-  if (college) {
-    text(t(college.title), X0, y, { font: 'B', size: 13 });
-    if (college.period) text(t(college.period), X0, y + 1.5, { font: 'A', size: 8.5, color: INK2, width: W, align: 'right' });
-    y += 18;
-    for (const it of college.items) y += text(t(it), X0, y, { font: 'C', size: 9, width: W, lineGap: 2.2 }) + 4;
-    y += 8;
-  }
-  // перечень документов: Поз. · Наименование (вид — строкой label ниже) · Период / дата
-  const certs: Certificate[] = content.certificates ?? [];
-  if (certs.length) {
-    h3(lbl('route.docs'));
-    const cPos = 26;
-    const cDate = 78;
-    const cName = W - cPos - cDate;
-    const head = () => {
-      hline(X0, X1, y, LINE_MAIN);
-      text(lbl('spec.colPos'), X0 + 3, y + 3, { font: 'A', size: 7, color: INK2 });
-      text(lbl('projects.colName'), X0 + cPos + 4, y + 3, { font: 'A', size: 7, color: INK2 });
-      text(lbl('spec.colDate').split(' · ')[0] ?? '', X0 + cPos + cName + 4, y + 3, { font: 'A', size: 7, color: INK2 });
-      y += 13;
-      hline(X0, X1, y, LINE_THIN);
-    };
-    need(60);
-    head();
-    let group = '';
-    let top = y - 13;
-    const closeCols = () => {
-      vline(X0 + cPos, top, y);
-      vline(X0 + cPos + cName, top, y);
-      hline(X0, X1, y, LINE_MAIN);
-    };
-    certs.forEach((c, i) => {
-      const g = certGroup(c);
-      const title = t(c.title);
-      const kind = t(c.kind);
-      const rowH = height(title, cName - 8, 'B', 8.8, 0.8) + height(kind, cName - 8, 'A', 7, 0.4) + 7;
-      const groupH = g !== group ? 14 : 0;
-      if (y + rowH + groupH > bottom) {
-        closeCols();
-        newSheet();
-        head();
-        top = y - 13;
-      }
-      if (g !== group) {
-        group = g;
-        text(lbl(`spec.group.${g}` as keyof typeof LABELS), X0 + cPos + 4, y + 3.5, { font: 'B', size: 8.8, color: INK2 });
-        y += 14;
-        hline(X0, X1, y, LINE_THIN, GRID);
-      }
-      text(String(i + 1), X0, y + 3, { font: 'B', size: 8.8, width: cPos, align: 'center' });
-      let ty = y + 3;
-      ty += text(title, X0 + cPos + 4, ty, { font: 'B', size: 8.8, width: cName - 8, lineGap: 0.8 });
-      text(kind, X0 + cPos + 4, ty, { font: 'A', size: 7, color: INK2, width: cName - 8, lineGap: 0.4 });
-      text(certPeriod(c), X0 + cPos + cName + 4, y + 3, { font: 'B', size: 8.8, width: cDate - 8 });
-      y += rowH;
-      hline(X0, X1, y, LINE_THIN);
-    });
-    closeCols();
-    y += 22;
-  }
+  // Ключевой факт
+  let y = HEAD + 10;
+  const fact = sec('fact70');
+  edge(M - 14, y + 1, 40, 3);
+  const fh = oblique(t(fact.title), M, y, { font: 'R', size: 17, width: PAGE.w - 2 * M - 10, lineGap: 1 });
+  y += fh + 6;
+  y += para(t(fact.body[0]), M, y, 420, { size: 9, color: INK_SOFT });
 
-  // Лист 3 «Опыт»: техник → заведующий («сейчас»), одна линия маршрута с узлами
-  const exp = sec('experience');
-  const entries = [...(exp.entries ?? [])].reverse(); // от раннего к текущему: «от образования к практике»
-  h2(3, t(exp.title));
-  if (exp.org) {
-    y += text(t(exp.org), X0, y, { font: 'B', size: 11, color: INK2 }) + 6;
-  }
-  const lineX = X0 + 5;
-  const tx = X0 + 22;
-  entries.forEach((e, i) => {
-    const current = i === entries.length - 1;
-    const itemsH = e.items.reduce((s, it) => s + height(t(it), W - 22 - 10, 'C', 8.8, 1.8) + 3, 0);
-    need(Math.min(itemsH + 40, 160));
-    const top = y;
-    text(t(e.title), tx, y, { font: 'B', size: 12, width: W - 22 - 110 });
-    if (e.period) text(t(e.period), tx, y + 2, { font: 'A', size: 8.5, color: INK2, width: W - 22, align: 'right' });
-    if (current) {
-      doc.font('A').fontSize(8.5);
-      const pw = e.period ? doc.widthOfString(t(e.period)) : 0;
-      const nowW = doc.widthOfString(t(site.ui.now));
-      text(t(site.ui.now), X1 - pw - nowW - 10, y + 2, { font: 'A', size: 8.5, color: ACCENT });
+  // Проекты
+  y += 22;
+  oblique(t(sec('projects').title), M, y, { font: 'L', size: 24 });
+  const status = t(site.ui.statusInProgress);
+  y += 40;
+  const colW = (PAGE.w - 2 * M - 22) / 2;
+  const rowH = 88;
+  const tw = 96, th = 66;
+  const cells: Array<{ kind: 'project'; p: Project } | { kind: 'all' }> = [...projects.map((p) => ({ kind: 'project' as const, p })), { kind: 'all' as const }];
+  cells.forEach((cell, i) => {
+    const x = M + (i % 2) * (colW + 22);
+    const yy = y + Math.floor(i / 2) * rowH;
+    if (cell.kind === 'all') {
+      const url = `${siteUrl}${lang}/projects/`;
+      doc.save().fillColor(TINT).rect(x, yy, tw, th).fill().restore();
+      hud(x, yy, tw, th, 8, 1);
+      oblique(t(site.ui.allProjects), x + tw + 12, yy + 6, { font: 'R', size: 13, width: colW - tw - 14 });
+      link(`${siteLabel}/${lang}/projects`, x + tw + 12, yy + 30, url, { size: 8.2, font: 'R' });
+      // стрелка-«выход» внутри плитки
+      doc.save().lineWidth(1.4).strokeColor(SIGNAL);
+      doc.moveTo(x + tw / 2 - 10, yy + th / 2 + 10).lineTo(x + tw / 2 + 10, yy + th / 2 - 10).stroke();
+      doc.moveTo(x + tw / 2 - 2, yy + th / 2 - 10).lineTo(x + tw / 2 + 10, yy + th / 2 - 10).lineTo(x + tw / 2 + 10, yy + th / 2 + 2).stroke();
+      doc.restore();
+      doc.link(x, yy, colW, th, url);
+      return;
     }
-    y += height(t(e.title), W - 22 - 110, 'B', 12) + 5;
-    for (const it of e.items) {
-      need(14);
-      if (e.items.length > 1) hline(tx, tx + 5, y + 5.5, 0.8, INK2);
-      const ix = e.items.length > 1 ? tx + 10 : tx;
-      y += text(t(it), ix, y, { font: 'C', size: 8.8, width: X1 - ix, lineGap: 1.8 }) + 3;
-    }
-    // узел линии маршрута: кружок ⌀ 7; текущий — залит акцентом
-    if (i < entries.length - 1) doc.save().lineWidth(LINE_MAIN).strokeColor(INK).moveTo(lineX, top + 9).lineTo(lineX, y + 10).stroke().restore();
-    doc.save().lineWidth(LINE_MAIN).strokeColor(current ? ACCENT : INK).fillColor(current ? ACCENT : '#FFFFFF').circle(lineX, top + 6, 3.5).fillAndStroke().restore();
-    y += 10;
-  });
-  y += 10;
+    const p = cell.p;
+    // плитка-«витрина» с временной моделью и HUD-уголками
+    const g = doc.linearGradient(x, yy, x, yy + th);
+    g.stop(0, '#F2F6FF').stop(1, '#DCE6FB');
+    doc.rect(x, yy, tw, th).fill(g);
+    const img = thumbs.get(p.slug);
+    if (img) doc.image(img, x + 5, yy + 5, { fit: [tw - 10, th - 10], align: 'center', valign: 'center' });
+    hud(x, yy, tw, th, 8, 1);
+    doc.font('R').fontSize(5.6).fillColor(INK_SOFT).text(t(UI.temporary), x, yy + th + 3, { width: tw, align: 'center', lineBreak: false });
 
-  // Лист 4 «Пет-проекты»: перечень Поз. · Наименование · Статус; есть репозиторий — наименование ссылкой
-  const projects = ribbonOrder(content.projects);
-  h2(4, lbl('projects.title'));
-  {
-    const cPos = 26;
-    const cSt = 90;
-    const cName = W - cPos - cSt;
-    need(30);
-    hline(X0, X1, y, LINE_MAIN);
-    const top = y;
-    text(lbl('spec.colPos'), X0 + 3, y + 3, { font: 'A', size: 7, color: INK2 });
-    text(lbl('projects.colName'), X0 + cPos + 4, y + 3, { font: 'A', size: 7, color: INK2 });
-    text(lbl('projects.colStatus'), X0 + cPos + cName + 4, y + 3, { font: 'A', size: 7, color: INK2 });
-    y += 13;
-    hline(X0, X1, y, LINE_THIN);
-    const statusOf = (s: string) => t(s === 'done' ? site.ui.statusDone : s === 'idea' ? site.ui.statusIdea : site.ui.statusInProgress);
-    projects.forEach((p, i) => {
-      const title = t(p.title);
-      const h = height(title, cName - 8, 'B', 9.2, 0.8) + 6;
-      text(String(i + 1), X0, y + 3, { font: 'B', size: 9.2, width: cPos, align: 'center' });
-      const repo = p.links.find((l) => l.kind === 'repo') ?? p.links[0];
-      text(title, X0 + cPos + 4, y + 3, { font: 'B', size: 9.2, width: cName - 8, lineGap: 0.8, link: repo?.url });
-      if (repo) {
-        doc.font('B').fontSize(9.2);
-        const lw = Math.min(doc.widthOfString(title), cName - 8);
-        if (h < 18) hline(X0 + cPos + 4, X0 + cPos + 4 + lw, y + 3 + 9.6, 0.5, ACCENT);
+    const tx = x + tw + 12;
+    const tW = colW - tw - 12;
+    let ty = yy + 1;
+    doc.font('S').fontSize(10.6).fillColor(INK);
+    const title = t(p.shortTitle ?? p.title);
+    doc.text(title, tx, ty, { width: tW, lineGap: 0 });
+    ty += doc.heightOfString(title, { width: tW }) + 2;
+    ty += para(t(p.summary), tx, ty, tW, { size: 8, lineGap: 1.4 }) + 4;
+    // статус и репозиторий(и)
+    doc.font('R').fontSize(7.2);
+    const stW = doc.widthOfString(status) + 10;
+    doc.save().fillColor(TINT).polygon([tx + SLANT * 11, ty - 1], [tx + stW + SLANT * 11, ty - 1], [tx + stW, ty + 10], [tx, ty + 10]).fill().restore();
+    doc.fillColor(INK).text(status, tx + 5, ty + 0.6, { lineBreak: false });
+    let lx = tx + stW + 10;
+    const repos = p.links.filter((l) => l.kind === 'repo');
+    if (repos.length === 0) {
+      doc.font('R').fontSize(7.6).fillColor(INK_SOFT).text(t(site.ui.repoSoon), lx, ty + 0.6, { lineBreak: false });
+    } else if (repos.length === 1 && repos[0]) {
+      const url = repos[0].url;
+      lx += link(t(site.ui.repo), lx, ty + 0.2, url, { size: 7.8 });
+      arrowOut(lx + 3, ty + 1.4, 5);
+      doc.link(lx, ty, 10, 10, url);
+    } else {
+      for (const r of repos) {
+        const w = link(t(r.label), lx, ty + 0.2, r.url, { size: 7.8 });
+        lx += w + 8;
+        if (lx > tx + tW - 20) { lx = tx + stW + 10; ty += 12; }
       }
-      text(statusOf(p.status), X0 + cPos + cName + 4, y + 4, { font: 'A', size: 8, color: INK2 });
-      y += h;
-      hline(X0, X1, y, LINE_THIN);
-    });
-    vline(X0 + cPos, top, y);
-    vline(X0 + cPos + cName, top, y);
-    hline(X0, X1, y, LINE_MAIN);
-    y += 6;
-    const allUrl = `${siteUrl}${lang}/projects/`;
-    link(`${siteLabel}/${lang}/projects`, X0 + cPos + 4, y, allUrl, { size: 8.5 });
-    y += 26;
+    }
+  });
+
+  // ════════════════════════ СТРАНИЦА 2 ════════════════════════
+  doc.addPage({ size: 'A4', margin: 0 });
+  sky(0, 0, PAGE.w, 46, 'dawn');
+  oblique(name, M, 15, { font: 'R', size: 12 });
+  doc.font('R').fontSize(8.4);
+  const roleW = doc.widthOfString(t(site.role));
+  oblique(t(site.role), PAGE.w - M - roleW - 4, 18, { font: 'R', size: 8.4 });
+
+  const label = 128; // левая колонка
+  const right = M + label;
+  const rightW = PAGE.w - M - right;
+  y = 66;
+  const h2 = (s: string, first = false) => {
+    if (!first) y += 8;
+    oblique(s, M, y, { font: 'L', size: 22 });
+    y += 36;
+  };
+
+  // Навыки — теги-параллелограммы (наклон 12°)
+  const skills = sec('skills');
+  h2(t(skills.title), true);
+  for (const g of skills.groups ?? []) {
+    doc.font('M').fontSize(8.6).fillColor(INK_SOFT).text(t(g.label), M, y + 2.6, { width: label - 10 });
+    const tags = t(g.value).split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+    let tx = right;
+    let ty = y;
+    for (const tag of tags) {
+      doc.font('R').fontSize(8.6);
+      const w = doc.widthOfString(tag) + 14;
+      if (tx + w > right + rightW) { tx = right; ty += 19; }
+      doc.save().fillColor(TINT).polygon([tx + SLANT * 15, ty], [tx + w + SLANT * 15, ty], [tx + w, ty + 15], [tx, ty + 15]).fill().restore();
+      doc.fillColor(INK).text(tag, tx + 7 + 1.5, ty + 3.4, { lineBreak: false });
+      tx += w + 6;
+    }
+    y = ty + 21;
   }
 
-  // Лист 5 «Контакты»
-  h2(5, lbl('sheet.contacts'));
-  const rows = [...contacts, { label: t(UI.site), value: siteLabel, url: siteHome }].filter((r): r is { label: string; value: string; url: string } => Boolean(r.value));
-  const half = Math.ceil(rows.length / 2);
-  need(half * 17);
-  rows.forEach((c, i) => {
-    const cx = i < half ? X0 : X0 + W / 2;
-    const cy = y + (i % half) * 17;
-    text(c.label, cx, cy + 1.5, { font: 'A', size: 8, color: INK2 });
-    link(c.value, cx + 58, cy, c.url, { size: 10 });
-  });
-  y += half * 17;
+  // Лента времени: опыт и образование
+  const timeline = (s: Section, withOrg: boolean) => {
+    h2(t(s.title));
+    if (withOrg && s.org) {
+      doc.font('M').fontSize(9.4).fillColor(INK).text(t(s.org), right, y - 8, { width: rightW });
+      y += 10;
+    }
+    const lineX = right - 14;
+    const top = y;
+    for (const e of s.entries ?? []) {
+      // узел ленты
+      doc.save().fillColor(PLATE).circle(lineX, y + 6, 4.2).fill().restore();
+      doc.save().fillColor(SIGNAL).circle(lineX, y + 6, 2.6).fill().restore();
+      if (e.period && t(e.period)) oblique(t(e.period), M, y + 1.5, { font: 'R', size: 8.6, color: INK_SOFT, width: label - 22 });
+      doc.font('S').fontSize(10.4).fillColor(INK).text(t(e.title), right, y, { width: rightW });
+      y += doc.heightOfString(t(e.title), { width: rightW }) + 3;
+      for (const it of e.items) {
+        const txt = t(it);
+        if (e.items.length > 1) doc.save().fillColor(SIGNAL).rect(right, y + 4.3, 4, 1.2).fill().restore();
+        const ix = e.items.length > 1 ? right + 10 : right;
+        y += para(txt, ix, y, rightW - (ix - right), { size: 8.8, lineGap: 1.8 }) + 3;
+      }
+      y += 7;
+    }
+    doc.save().lineWidth(0.8).strokeColor(INK).strokeOpacity(0.25).moveTo(lineX, top + 6).lineTo(lineX, y - 16).stroke().restore();
+    // повторно рисуем узлы поверх линии
+    y += 4;
+  };
+  timeline(sec('experience'), true);
+  timeline(sec('education'), false);
+
+  // Контакты — закат (как секция контактов сайта)
+  const CT = Math.max(y + 12, PAGE.h - 172);
+  if (CT + 160 > PAGE.h) throw new Error(`PDF-резюме (${lang}): страница 2 переполнена, контакты не помещаются (y=${Math.round(y)})`);
+  const CH = PAGE.h - CT;
+  sky(0, CT, PAGE.w, CH, 'sunset');
+  oblique(t(sec('contacts').title), M, CT + 20, { font: 'L', size: 26, color: PLATE });
+  let ry = CT + 64;
+  for (const c of contacts) {
+    doc.font('R').fontSize(8.6).fillColor('#DDE3FF').text(c.label, M, ry + 3, { lineBreak: false });
+    link(c.value, M + 72, ry, c.url, { size: 12, font: 'M', color: PLATE });
+    ry += 21;
+  }
+  // адрес сайта и копирайт справа
+  doc.font('R').fontSize(8.6).fillColor('#C9D3FF');
+  const sx = 330;
+  link(siteLabel, sx, CT + 68, siteHome, { size: 10, font: 'M', color: PLATE });
+  doc.font('R').fontSize(8).fillColor('#E6EAFF').text(t(site.ui.copyright).replace('{year}', String(new Date().getFullYear())), sx, CT + 90, { lineBreak: false });
 
   doc.end();
   return done;

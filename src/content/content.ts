@@ -3,26 +3,22 @@
  * Чистая функция; чтение с диска — scripts/lib/content-fs.ts.
  */
 import { type Project, type ProjectEntry, loadProjects } from './projects.ts';
-import { type Certificate, type DroneConfig, type Site, certificatesSchema, droneConfigSchema, siteSchema } from './schema.ts';
+import { type DroneConfig, type Site, droneConfigSchema, siteSchema } from './schema.ts';
 import { ContentError, parseWith } from './validate.ts';
 
 export const SITE_FILE = 'content/site.json';
 export const DRONE_FILE = 'content/drone.config.json';
-export const CERTIFICATES_FILE = 'content/certificates.json';
 
 export interface Content {
   site: Site;
   drone: DroneConfig;
   projects: Project[];
-  /** Документы об образовании (R51), порядок — поле order; нет файла — пусто */
-  certificates: Certificate[];
 }
 
 export interface RawContent {
   site: unknown;
   drone: unknown;
   projects: ProjectEntry[];
-  certificates?: unknown;
   /** Ошибки, найденные при чтении (битый JSON, нет файла) */
   readErrors?: string[];
 }
@@ -42,9 +38,6 @@ export function assembleContent(raw: RawContent): Content {
   const site = raw.site === undefined ? undefined : collect(errors, () => parseWith(siteSchema, raw.site, SITE_FILE));
   const drone = raw.drone === undefined ? undefined : collect(errors, () => parseWith(droneConfigSchema, raw.drone, DRONE_FILE));
   const projects = collect(errors, () => loadProjects(raw.projects));
-  const certificates = raw.certificates === undefined
-    ? []
-    : collect(errors, () => parseWith(certificatesSchema, raw.certificates, CERTIFICATES_FILE)) ?? [];
 
   if (site && drone) {
     const ids = new Set(site.sections.map((s) => s.id));
@@ -65,5 +58,5 @@ export function assembleContent(raw: RawContent): Content {
   }
 
   if (errors.length || !site || !drone || !projects) throw new ContentError(errors);
-  return { site, drone, projects, certificates: [...certificates].sort((a, b) => a.order - b.order) };
+  return { site, drone, projects };
 }

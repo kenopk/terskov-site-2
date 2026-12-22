@@ -919,7 +919,7 @@
         "note": "На первых 18% перелёта hero→fact70 выноски гаснут (линии втягиваются к дрону, scrub), и только потом дрон трогается (dwell 0,2)."
       },
       "startAfterFlyInEnd": 0,
-      "replacedBy": "drone.v2.callouts (R22: значения без данных («данные скоро») показываются при подлёте)"
+      "replacedBy": "drone.v2.callouts (R22: значения [УТОЧНИТЬ] показываются при подлёте)"
     },
     "v2": {
       "note": "Хореография VTOL-квадроплана (R18–R19). Оси модели: +Z нос, +Y верх, +X левый борт; размах = 1 ед. Координаты — относительно станции hero; камера hero в (0; 0; 5). Знаки углов: крен + = правое крыло вниз, тангаж + = нос вверх (в Three.js rotation.x = −pitch), рыскание + = нос к +X (rotation.y). Числа проверены симуляцией docs/motion/tools/flight-sim.cjs (графики flyby-path.png, transit-sim.png).",
@@ -1073,7 +1073,7 @@
         }
       },
       "callouts": {
-        "anchors": "узлы anchor_* модели (3D); подписи и значения — content/drone.config.json, пустые значения — «данные скоро» (R22)",
+        "anchors": "узлы anchor_* модели (3D); подписи и значения — content/drone.config.json, значения [УТОЧНИТЬ] (R22)",
         "order": [
           "anchor_camera",
           "anchor_wiring",

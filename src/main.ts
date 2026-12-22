@@ -1,9 +1,8 @@
 /**
- * Клиентская точка входа: улучшения поверх готового HTML (R2). Концепт v3.1 — лист КД: текст статичен
- * (никаких «въездов» блоков), движутся только камера и дрон в окне «Вид А» и голова линии маршрута.
- * Один цикл кадров — gsap.ticker (Lenis, сцена, линия маршрута подписаны на него).
- * Сцена (src/scene/index.ts) подключается лениво по контракту src/client/scene-contract.ts + поля v3.1
- * (src/client/sheet/view-contract.ts); без неё в окне — статичный кадр: небо, площадка, рендер дрона.
+ * Клиентская точка входа: улучшения поверх готового HTML (R2).
+ * Один цикл кадров — gsap.ticker (Lenis и сцена подписаны на него).
+ * Сцена (src/scene/index.ts) подключается лениво по контракту src/client/scene-contract.ts;
+ * без неё страница работает: постер/градиент неба, тексты, все UI-анимации, статичный рендер дрона.
  */
 import './styles/main.css';
 import { gsap } from 'gsap';
@@ -12,20 +11,21 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { SplitText } from 'gsap/SplitText';
 import type { PreloaderEvent, SectionId } from './content/schema.ts';
 import { initDisclosures } from './client/disclosure.ts';
+import { initDroneUi } from './client/drone-ui.ts';
 import { Emitter } from './client/emitter.ts';
 import { initI18n } from './client/i18n.ts';
 import { createLangTransition } from './client/lang-transition.ts';
 import { CURVES } from './client/motion/eases.ts';
+import { initNav } from './client/nav.ts';
+import { initPointer } from './client/pointer.ts';
 import { type Preloader, startPreloader } from './client/preloader.ts';
+import { armReveals, flowLines, heroEntrance, initReveals } from './client/reveal.ts';
 import { initMotionControls, readMotionPrefs } from './client/motion-prefs.ts';
-import type { CalloutItem, CalloutsMode, SceneApi, SceneContext, SceneEvents, SceneModule, ShowcaseItem } from './client/scene-contract.ts';
+import type { SceneApi, SceneContext, SceneEvents, SceneModule } from './client/scene-contract.ts';
+import { SKILLS_ORBIT_QUERY, initLower } from './client/lower.ts';
+import { initShowcase } from './client/showcase.ts';
 import { initScroll } from './client/scroll.ts';
 import { readSiteData } from './client/site-data.ts';
-import { initLightbox } from './client/sheet/lightbox.ts';
-import { initRouteLine } from './client/sheet/route-line.ts';
-import { initCardSheet, initSheetState, initThemeButton } from './client/sheet/sheet-ui.ts';
-import { PROJECT_SELECT_EVENT, SHEET_CHANGE_EVENT, type SceneContextV31 } from './client/sheet/view-contract.ts';
-import { SHEET_IDS, type SheetId } from './shared/flight.ts';
 import { SECTION_LAYOUT } from './shared/layout.ts';
 
 gsap.registerPlugin(ScrollTrigger, SplitText, CustomEase);
@@ -46,7 +46,6 @@ const announce = (text: string) => {
 };
 
 initDisclosures();
-initCardSheet();
 
 if (data) boot();
 
@@ -56,42 +55,40 @@ function boot() {
   const i18n = initI18n(document, {
     transition: (swap) => langTransition(swap),
   });
-  // мгновенный сдвиг прокрутки (Lenis знает о нём) — смена языка и палитры без прыжка страницы
-  const scrollBy = (dy: number) => {
-    if (scroll.lenis) scroll.lenis.scrollTo(scroll.lenis.animatedScroll + dy, { immediate: true, force: true });
-    else window.scrollBy(0, dy);
-  };
   const langTransition = createLangTransition({
     reduced,
-    scrollBy,
+    scrollBy: (dy) => {
+      if (scroll.lenis) scroll.lenis.scrollTo(scroll.lenis.animatedScroll + dy, { immediate: true, force: true });
+      else window.scrollBy(0, dy);
+    },
     onSwapped: () => announce(i18n.t('ui.langChanged')),
   });
-  const t = (k: string) => i18n.t(k);
-  const headerH = () => document.querySelector<HTMLElement>('.stamp-header')?.getBoundingClientRect().bottom ?? 0;
-  initThemeButton(t, announce, { scrollBy, top: () => Math.max(0, headerH()) });
-  initPreviewCredits(scroll.scrollTo);
-  if (d.route !== 'home') return;
+  initNav();
+  initPreviewExtras(scroll.scrollTo);
+  // переход по якорю к строке проекта (fact70 → ter-1, BSync): строка «подсвечивается» состоянием наведения на 1,2 с
+  document.addEventListener('anchor-arrive', (e) => {
+    const row = (e.target as Element).closest<HTMLElement>('.project');
+    if (!row) return;
+    window.setTimeout(() => {
+      row.classList.add('is-hover');
+      window.setTimeout(() => row.classList.remove('is-hover'), 1200);
+    }, reduced ? 0 : 1000);
+  });
+
+  if (d.route !== 'home') {
+    armReveals();
+    initReveals({ order: d.sections, reduced });
+    return;
+  }
 
   // ---------- главная ----------
-  // v7 (заявка сцены, docs/requests/scene.md): событие 'projectselect' — выбранная строка перечня проектов
-  type PageEvents = SceneEvents & { projectselect: { slug: string | null } };
-  const events = new Emitter<PageEvents>();
+  const events = new Emitter<SceneEvents>();
   const loaders = import.meta.glob<SceneModule>('./scene/index.ts');
   const loadScene = loaders['./scene/index.ts'];
-  const view = document.querySelector<HTMLElement>('[data-view-col]');
-  const win = document.querySelector<HTMLElement>('[data-scene-view]')!;
+  const drone = initDroneUi(reduced, (k) => i18n.t(k));
   const poster = document.querySelector<HTMLImageElement>('[data-sky-poster]');
   const pre = document.querySelector<HTMLElement>('[data-preloader]');
-  const rows = document.querySelectorAll('[data-project]').length;
-
-  const sheet = initSheetState({ t, getScroll: scroll.getScroll });
-  gsap.ticker.add(() => sheet.tick());
-  let measureT = 0;
-  const remeasure = () => { window.clearTimeout(measureT); measureT = window.setTimeout(() => { sheet.measure(); ScrollTrigger.refresh(); }, 120); };
-  new ResizeObserver(remeasure).observe(document.body);
-  document.addEventListener('langchange', remeasure);
-  initRouteLine({ reduced, ticker: gsap.ticker });
-  initLightbox({ t, onOpen: () => scroll.stop(), onClose: () => scroll.start() });
+  const rows = document.querySelectorAll('.project').length;
 
   const required: PreloaderEvent[] = ['content', 'fonts', 'projects', 'scroll', ...(poster ? ['sky' as const] : [])];
   const preloader: Preloader | null = pre
@@ -110,13 +107,26 @@ function boot() {
   const report = (name: PreloaderEvent, vars?: Record<string, string | number>) => preloader?.event(name, vars);
   const assetUrl = (path: string) => d.base + path;
 
+  // витрина проектов (R29): прогресс секций для сцены и CSS, состояние моделей
+  const showcase = initShowcase({
+    models: d.showcase ?? [],
+    assetUrl,
+    onActive: (slug, active) => events.emit('showcase', { slug, active }),
+    t: (k) => i18n.t(k),
+  });
+
   // R31: «Включить анимацию» / «Пауза анимации»
   let sceneApi: SceneApi | null = null;
+  // С-ФС29: наведение на узел орбиты навыков — дрон «смотрит» на него (метод сцены или событие)
+  const droneLook = (p: { x: number; y: number } | null) => {
+    if (sceneApi?.lookAt && sceneApi.lookAway) { if (p) sceneApi.lookAt(p.x, p.y); else sceneApi.lookAway(); }
+    else events.emit('dronelook', p);
+  };
   let paused = motionPrefs.paused && !reduced;
   let remount: (() => void) | null = null;
   initMotionControls({
     prefs: motionPrefs,
-    t,
+    t: (k) => i18n.t(k),
     onEnable: () => {
       if (sceneApi?.enableMotion) void sceneApi.enableMotion();
       else remount?.();
@@ -125,21 +135,24 @@ function boot() {
       paused = p;
       events.emit('motionpause', { paused: p });
       if (sceneApi?.setPaused) sceneApi.setPaused(p);
-      else root.classList.toggle('scene-frozen', p);
+      // сцена без setPaused: её тики не вызываются (кадр замирает), витрина — на запасных кадрах
+      else { root.classList.toggle('scene-frozen', p); if (p) showcase.useStills(); }
     },
+    // С-ФС33: сцена ушла в статику по низкому fps (scene:lowfps) → «Продолжить анимацию»: перезапуск сцены
+    // (setPaused погашенной сцены ничего не делает); сцена сама поймёт, что это повтор, и больше не выключится
     onResume: () => {
       if (paused) { paused = false; root.classList.remove('scene-frozen'); events.emit('motionpause', { paused: false }); }
       remount?.();
     },
   });
-  if (paused) root.classList.add('scene-frozen');
+  if (paused) { root.classList.add('scene-frozen'); showcase.useStills(); }
 
   // события загрузки — в момент, когда они случились
   report('content');
   const fontsDone = () => report('fonts');
   Promise.all([
-    document.fonts?.load('1em "OpenGost Type B"'),
-    document.fonts?.load('1em "OpenGost Type A"'),
+    document.fonts?.load('300 1em Commissioner'),
+    document.fonts?.load('300 italic 1em Commissioner'),
     document.fonts?.ready,
   ]).then(fontsDone, fontsDone);
   if (poster) {
@@ -154,10 +167,15 @@ function boot() {
   scroll.stop();
   report('scroll');
 
+  armReveals();
   const handover = (preloader?.handover ?? Promise.resolve({ skipped: false })).then((h) => {
     root.classList.add('is-ready');
+    drone?.handover();
     scroll.start();
-    sheet.measure();
+    heroEntrance(reduced);
+    // нижние секции (R41): до initReveals — орбиты и маршрут сами ведут свои бирки и карточки
+    initLower({ reduced, fine, look: droneLook });
+    initReveals({ order: d.sections, reduced });
     events.emit('handover', h);
     return h;
   });
@@ -176,69 +194,15 @@ function boot() {
     window.clearTimeout(resizeT);
     resizeT = window.setTimeout(() => events.emit('resize', { width: innerWidth, height: innerHeight }), 120);
   });
-  if (fine) {
-    window.addEventListener('pointermove', (e) => events.emit('pointer', { x: (e.clientX / innerWidth) * 2 - 1, y: (e.clientY / innerHeight) * 2 - 1 }), { passive: true });
-  }
-
-  // проекты: строка перечня → модель в окне (контракт v3: showcase.items со stage = окно)
-  const showcaseItems: ShowcaseItem[] = (d.showcase ?? []).map((m) => {
-    const el = document.getElementById(`project-${m.slug}`) ?? win;
-    const on = () => sheet.active() && sheet.selected() === m.slug;
-    return {
-      slug: m.slug,
-      el,
-      frame: win,
-      stage: win,
-      side: 1,
-      model: m.model ? { url: assetUrl(m.model), temporary: m.temporary } : null,
-      progress: () => (on() ? 0.5 : 0),
-      enter: () => (on() ? 1 : 0),
-      visible: on,
-      label: () => i18n.t(`project.${m.slug}.shortTitle`),
-    };
+  initPointer({
+    fine,
+    onProjectHover: (x) => events.emit('projecthover', x),
+    onPointer: fine ? (p) => events.emit('pointer', p) : undefined,
   });
-  let shownSlug: string | null = null;
-  const syncShowcase = () => {
-    const now = sheet.active() ? sheet.selected() : null;
-    if (now === shownSlug) return;
-    if (shownSlug) events.emit('showcase', { slug: shownSlug, active: false });
-    shownSlug = now;
-    if (now) events.emit('showcase', { slug: now, active: true });
-  };
-  type ApiV7 = SceneApi & { showProject?(slug: string | null): void };
-  document.addEventListener(PROJECT_SELECT_EVENT, () => {
-    const slug = sheet.selected();
-    events.emit('projectselect', { slug });
-    (sceneApi as ApiV7 | null)?.showProject?.(slug);
-    syncShowcase();
-  });
-  document.addEventListener(SHEET_CHANGE_EVENT, syncShowcase);
 
-  const stillOf = (slug: string) => document.querySelector<HTMLElement>(`[data-project-still="${CSS.escape(slug)}"]`);
-  const setModelState = (slug: string, state: string) => {
-    document.getElementById(`project-${slug}`)?.setAttribute('data-model-state', state);
-    const still = stillOf(slug);
-    if (!still) return;
-    still.classList.toggle('is-fallback', state === 'failed');
-    // статичный рендер вместо модели (телефон без моделей, модель не загрузилась): грузим только сейчас
-    if (state === 'failed' && still instanceof HTMLImageElement && !still.src && still.dataset.src) {
-      if (still.dataset.srcset) still.srcset = still.dataset.srcset;
-      still.src = still.dataset.src;
-    }
-  };
-  /** v7: область модели в окне (px окна браузера) — статичный рендер встаёт ровно туда, где была бы модель */
-  const placeStill = (slug: string, rect: { left: number; top: number; width: number; height: number } | null) => {
-    const still = stillOf(slug);
-    if (!still) return;
-    if (!rect) { still.style.removeProperty('left'); still.style.removeProperty('top'); still.style.removeProperty('width'); still.style.removeProperty('height'); still.style.removeProperty('transform'); return; }
-    const w = win.getBoundingClientRect();
-    Object.assign(still.style, {
-      left: `${rect.left - w.left}px`, top: `${rect.top - w.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, transform: 'none',
-    });
-  };
-
-  if (!loadScene) {
-    report('webgl_fail');
+  if (!loadScene || !drone) {
+    drone?.fallback();
+    showcase.useStills(); // N6: сцены нет — запасные кадры витрины нужны (грузятся лениво, по мере прокрутки)
     return;
   }
   // тики сцены через обёртку: пауза без setPaused сцены просто не вызывает их
@@ -250,56 +214,42 @@ function boot() {
     const el = document.getElementById(id);
     if (el) sections[id] = el;
   }
-  const sheets: Partial<Record<SheetId, HTMLElement>> = {};
-  for (const id of SHEET_IDS) {
-    const el = document.getElementById(id);
-    if (el) sheets[id] = el;
-  }
-  const calloutsRoot = win.querySelector<HTMLElement>('[data-scene-callouts]')!;
-  const callouts: CalloutItem[] = [...calloutsRoot.querySelectorAll<HTMLElement>('[data-callout]')].map((el) => ({ id: el.dataset.callout!, anchor: el.dataset.anchor!, el }));
-  const setCallouts = (mode: CalloutsMode) => {
-    calloutsRoot.classList.toggle('visually-hidden', mode === 'hidden');
-    calloutsRoot.classList.toggle('is-live', mode === 'live');
-    calloutsRoot.classList.toggle('is-static', mode === 'static');
-  };
-  const sceneFailed = () => {
-    view?.classList.remove('has-scene');
-    root.classList.remove('scene-ready');
-  };
-
-  const ctx: SceneContext & SceneContextV31 = {
+  let firstVisit = true;
+  try { firstVisit = !sessionStorage.getItem('drone.closeup.seen'); } catch { /* песочница */ }
+  const ctx: SceneContext = {
     version: 4,
     data: d,
     getLang: () => i18n.lang,
-    t,
+    t: (k) => i18n.t(k),
     assetUrl,
-    canvasHost: win.querySelector<HTMLElement>('[data-scene-mount]')!,
-    mountEl: win.querySelector<HTMLElement>('[data-scene-mount]')!,
-    layer: win.querySelector<HTMLElement>('[data-scene-layer]')!,
+    canvasHost: document.querySelector<HTMLElement>('[data-scene-mount]')!,
+    mountEl: document.querySelector<HTMLElement>('[data-scene-mount]')!,
+    layer: document.querySelector<HTMLElement>('[data-scene-layer]')!,
     layout: {
-      heroName: document.querySelector<HTMLElement>('[data-hero-name]') ?? win,
-      droneSlot: win.querySelector<HTMLElement>('[data-drone-slot]')!,
+      heroName: document.querySelector<HTMLElement>('[data-hero-name]')!,
+      droneSlot: document.querySelector<HTMLElement>('[data-drone-slot]')!,
       sections,
       droneX: Object.fromEntries(Object.entries(SECTION_LAYOUT).map(([k, v]) => [k, v.droneX])) as SceneContext['layout']['droneX'],
-      // текст никогда не заходит в окно — обходить сцене нечего
-      plates: [],
-      droneStations: {},
-      view: win,
-      sheets,
+      // v4: плашки текста — дрон их обходит (сцена меряет rect в тике; набор плашек на странице постоянен).
+      // Орбиты навыков: бирки вокруг дрона — не плашка для обхода (станция в центре, С-ФС27); на узком экране —
+      // и кнопки героя (С-ФС25), чтобы дрон в покое не вставал на них.
+      plates: platesForScene(),
+      // v6 (С-ФС27): станция дрона в навыках — центр орбит (слот в липком кадре; в режиме списка — в мини-приборе)
+      droneStations: stationsForScene(),
     },
-    showcase: { items: showcaseItems },
-    callouts: { root: calloutsRoot, items: callouts, setMode: setCallouts },
+    showcase: { items: showcase.items },
+    callouts: { root: drone.root, items: drone.items, setMode: drone.setMode },
     motion: {
       reduced,
       systemReduced: motionPrefs.systemReduced,
       paused,
       finePointer: fine,
-      firstVisit: true,
+      firstVisit,
       openedAtTop: !location.hash && window.scrollY < 0.25 * window.innerHeight,
     },
     ticker: {
       add: (fn) => {
-        const w = (time: number, dt: number, f: number) => { if (!frozen()) fn(time, dt, f); };
+        const w = (t: number, dt: number, f: number) => { if (!frozen()) fn(t, dt, f); };
         wrapped.set(fn, w);
         gsap.ticker.add(w);
       },
@@ -311,15 +261,19 @@ function boot() {
     getScroll: scroll.getScroll,
     on: (type, fn) => events.on(type, fn),
     handover,
-    flight: { progress: sheet.progress, sheet: sheet.sheet },
-    projects: { selected: sheet.selected, active: sheet.active },
     report: {
       event: (name, vars) => report(name, vars),
       progress: (f, kb) => preloader?.progress(f, kb),
-      state: (s) => { if (s === 'failed') sceneFailed(); },
-      firstFrame: () => { root.classList.add('scene-ready'); view?.classList.add('has-scene'); },
-      exhibit: (slug, state) => setModelState(slug, state),
-      modelRect: (target, rect) => { if (target !== 'drone') placeStill(target, rect); },
+      state: (s) => {
+        drone.setState(s);
+        if (s === 'closeup') { try { sessionStorage.setItem('drone.closeup.seen', '1'); } catch { /* песочница */ } }
+      },
+      firstFrame: () => root.classList.add('scene-ready'),
+      exhibit: (slug, state) => showcase.setState(slug, state),
+      // v4 (С-ФС11): габарит дрона на крупном плане → кнопка «Вернуть» вне его
+      modelRect: (target, rect) => { if (target === 'drone') drone.setModelRect(rect); },
+      // v5 (N2): «чей кадр» — на экране только плашка этого проекта, и не у самого стыка
+      showcaseTurn: (_slug, index) => showcase.setTurn(index),
     },
   };
 
@@ -328,25 +282,42 @@ function boot() {
     .then((api) => {
       if (!api) return;
       sceneApi = api;
+      drone.attach(api);
       if (api.setPaused) { root.classList.remove('scene-frozen'); if (paused) api.setPaused(true); }
     })
     .catch((err) => {
       console.error('scene:', err);
       report('webgl_fail');
-      sceneFailed();
+      drone.fallback();
+      showcase.releaseFocus();
+      showcase.useStills();
     });
   void mount(ctx);
   // «Включить анимацию», а сцена в статичном режиме без enableMotion: запустить её заново без reduced
   remount = () => {
     sceneApi?.destroy?.();
     sceneApi = null;
-    sceneFailed();
-    void mount({ ...ctx, motion: { ...ctx.motion, reduced: false, paused: false } } as SceneContext);
+    drone.reset();
+    void mount({ ...ctx, motion: { ...ctx.motion, reduced: false, paused: false } });
   };
 }
 
-/** Превью-артефакт: «Авторы» — панель в подвале. */
-function initPreviewCredits(scrollTo: (t: HTMLElement) => void) {
+function platesForScene(): HTMLElement[] {
+  const orbit = matchMedia(SKILLS_ORBIT_QUERY).matches;
+  const plates = [...document.querySelectorAll<HTMLElement>('[data-plate]')]
+    .filter((el) => !(orbit && el.classList.contains('skills-orbit__groups')));
+  const caption = document.querySelector<HTMLElement>('[data-drone-caption]');
+  if (caption && matchMedia('(max-width: 1023.98px)').matches) plates.push(caption);
+  return plates;
+}
+
+function stationsForScene(): SceneContext['layout']['droneStations'] {
+  const skills = document.querySelector<HTMLElement>('[data-drone-station="skills"]');
+  return skills ? { skills } : {};
+}
+
+/** Превью-артефакт: «Авторы» — панель в подвале (все проекты — компактный индекс на главной). */
+function initPreviewExtras(scrollTo: (t: HTMLElement) => void) {
   const credits = document.querySelector<HTMLButtonElement>('[data-disclosure="credits"]');
   credits?.addEventListener('click', () => {
     if (credits.getAttribute('aria-expanded') !== 'true') return;
@@ -354,5 +325,6 @@ function initPreviewCredits(scrollTo: (t: HTMLElement) => void) {
     if (!panel) return;
     ScrollTrigger.refresh();
     requestAnimationFrame(() => scrollTo(panel));
+    panel.querySelectorAll<HTMLElement>('p, li').forEach((el) => { if (!reduced) flowLines(el, 1, false); });
   });
 }
